@@ -40,6 +40,7 @@ const usage = `Usage:
   antiddos challenge [OPTIONS] run the isolated soft-block checker
   antiddos challenge-keys rotate [OPTIONS] rotate checker signing keys
   antiddos nginx-snippet [OPTIONS] preview Nginx soft-block include files
+  antiddos log-sources [OPTIONS] check discovered Nginx logs and emit log_sources
   antiddos soft-block COMMAND manage soft-block prerequisites and rollback config
   antiddos user COMMAND        manage web users (add/list/password/delete)
   antiddos unblock IP          remove one IP from the firewall block set
@@ -81,6 +82,8 @@ func executeCommand(ctx context.Context, args []string, logger *slog.Logger, out
 		err = challengeKeysCommand(args[1:], out, time.Now())
 	case "nginx-snippet":
 		err = nginxSnippetCommand(args[1:], out)
+	case "log-sources":
+		err = logSourcesCommand(args[1:], os.Stdin, out, os.Stderr)
 	case "soft-block":
 		err = softBlockCommand(ctx, args[1:], out)
 	case "user":

@@ -61,6 +61,7 @@ jobs:
           install -m 0644 deploy/config.example.json "$package_dir/config.example.json"
           install -m 0644 deploy/config.security.example.json "$package_dir/config.security.example.json"
           install -m 0644 deploy/antiddos.env.example "$package_dir/antiddos.env.example"
+          install -m 0644 scripts/discover-nginx-domains.py "$package_dir/discover-nginx-domains.py"
           tar -C "$package_dir" -czf dist/antiddos-linux-amd64.tar.gz .
           cd dist
           sha256sum antiddos-linux-amd64.tar.gz > antiddos-linux-amd64.tar.gz.sha256

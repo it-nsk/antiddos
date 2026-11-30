@@ -58,7 +58,7 @@ Usage: sudo ./scripts/install.sh [OPTIONS]
 Install a verified release or a locally built checkout as systemd services.
 
 Options:
-  --log-file PATH  Override config log_file through /etc/default/antiddos
+  --log-file PATH  Use a single Nginx combined log instead of first-install detection
   --version TAG    Install a specific release, for example v0.1.0
   --no-start       Install files without enabling or starting the service
   --web            Install the localhost web UI and create the initial admin
@@ -71,6 +71,7 @@ Options:
   -h, --help       Show this help
 
 Existing /etc/antiddos/config.json and SQLite data are preserved.
+Fresh installations try Nginx log detection when Nginx and Python 3 are available.
 EOF
 }
 
@@ -342,6 +343,10 @@ fi
 if [[ -n "$log_file_override" ]]; then
     [[ "$log_file_override" == /* ]] || fail "--log-file must be an absolute path"
     [[ "$log_file_override" != *$'\n'* && "$log_file_override" != *$'\r'* ]] || fail "--log-file must be one line"
+    named_sources_pattern='"log_sources"[[:space:]]*:[[:space:]]*\{[[:space:]]*"'
+    if [[ -f "$config_path" && $(<"$config_path") =~ $named_sources_pattern ]]; then
+        fail "--log-file cannot override named log_sources; edit the existing config instead"
+    fi
 fi
 if [[ "$release_version" != "latest" ]]; then
     [[ "$release_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || \
@@ -367,7 +372,9 @@ if ((migrate_from_nftables)); then
 fi
 
 build_dir="$(mktemp -d /tmp/antiddos-install.XXXXXX)"
+config_tmp=""
 cleanup() {
+    [[ -z "$config_tmp" ]] || rm -f -- "$config_tmp"
     rm -rf "$build_dir"
 }
 trap cleanup EXIT
@@ -403,6 +410,9 @@ if ((use_local_build)); then
     install -m 0644 "${checkout_dir}/deploy/config.example.json" "${build_dir}/config.example.json"
     install -m 0644 "${checkout_dir}/deploy/config.security.example.json" "${build_dir}/config.security.example.json"
     install -m 0644 "${checkout_dir}/deploy/antiddos.env.example" "${build_dir}/antiddos.env.example"
+    if [[ -f "${script_dir}/discover-nginx-domains.py" ]]; then
+        install -m 0644 "${script_dir}/discover-nginx-domains.py" "${build_dir}/discover-nginx-domains.py"
+    fi
     if ((install_soft_block)); then
         for payload in antiddos-challenge.service antiddos-soft-block.conf; do
             [[ -f "${checkout_dir}/deploy/${payload}" ]] || fail "local checkout is missing deploy/${payload}"
@@ -473,7 +483,7 @@ if ((install_soft_block)); then
     usermod -a -G "$challenge_read_group" "$service_user"
 fi
 
-echo "[3/7] Installing binary, unit, and configuration"
+echo "[3/7] Installing binary, units, and configuration templates"
 install -d -o root -g "$service_group" -m 0750 "$config_dir"
 install -d -o "$service_user" -g "$service_group" -m 0700 "$state_dir"
 if ((legacy_systemd)); then
@@ -521,17 +531,6 @@ if ((install_soft_block)); then
     install -o root -g root -m 0644 "${build_dir}/antiddos-soft-block.conf" "$soft_block_dropin_path"
 fi
 
-if [[ ! -e "$config_path" ]]; then
-    install -o root -g "$service_group" -m 0640 "${build_dir}/config.example.json" "$config_path"
-    echo "      Created ${config_path} from the example"
-else
-    chown root:"$service_group" "$config_path"
-    chmod 0640 "$config_path"
-    echo "      Preserved existing ${config_path}"
-fi
-if [[ ! -s "$config_path" ]]; then
-    fail "${config_path} is empty; refusing to start with a broken preserved configuration. Restore it from a backup, then rerun the installer"
-fi
 install -o root -g root -m 0644 "${build_dir}/config.security.example.json" "${config_dir}/config.security.example.json"
 
 save_registration_profile
@@ -568,14 +567,14 @@ if [[ -z "$configured_log" && -r "$environment_path" ]]; then
     configured_log="${configured_log%\"}"
     configured_log="${configured_log#\"}"
 fi
-if [[ -z "$configured_log" ]]; then
+if [[ -z "$configured_log" && -f "$config_path" ]]; then
     configured_log="$(sed -n 's/^[[:space:]]*"log_file"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$config_path" | head -n 1)"
 fi
 if [[ -n "$configured_log" && ! -d "$(dirname "$configured_log")" ]]; then
     fail "log directory does not exist: $(dirname "$configured_log")"
 fi
 
-echo "[4/7] Granting access to the Nginx log"
+echo "[4/7] Granting log access and preparing configuration"
 if getent group adm >/dev/null; then
     usermod -a -G adm "$service_user"
 fi
@@ -588,6 +587,48 @@ if [[ -n "$configured_log" ]]; then
             fi
         fi
     done
+fi
+
+if [[ -e "$config_path" || -L "$config_path" ]]; then
+    chown root:"$service_group" "$config_path"
+    chmod 0640 "$config_path"
+    echo "      Preserved existing ${config_path}"
+else
+    config_tmp="$(mktemp "${config_path}.XXXXXX")"
+    config_source=""
+    if [[ -n "$configured_log" ]]; then
+        printf '{"log_file":"%s","block_mode":"dry_run"}\n' "$(json_escape "$configured_log")" >"$config_tmp"
+        config_source="the manually configured log"
+    else
+        discovery="${build_dir}/discover-nginx-domains.py"
+        if [[ -f "$discovery" ]] && command -v python3 >/dev/null && command -v nginx >/dev/null; then
+            echo "      Detecting Nginx logs and checking access as ${service_user}"
+            if python3 "$discovery" --with-logs | \
+                runuser -u "$service_user" -- "$binary_path" log-sources --generate-config --skip-invalid >"$config_tmp"; then
+                config_source="detected Nginx logs (dry_run)"
+            else
+                echo "WARNING: Nginx log detection produced no usable configuration; using the example. Configure sources manually." >&2
+            fi
+        else
+            echo "      Nginx log detection unavailable (requires Nginx, Python 3 and discovery support in the release)."
+        fi
+        if [[ -z "$config_source" ]]; then
+            install -m 0600 "${build_dir}/config.example.json" "$config_tmp"
+            config_source="the example"
+        fi
+    fi
+    chown root:"$service_group" "$config_tmp"
+    chmod 0640 "$config_tmp"
+    mv -nT -- "$config_tmp" "$config_path"
+    if [[ -e "$config_tmp" ]]; then
+        echo "      Preserved ${config_path} created by another process"
+    else
+        config_tmp=""
+        echo "      Created ${config_path} from ${config_source}"
+    fi
+fi
+if [[ ! -s "$config_path" ]]; then
+    fail "${config_path} is empty; refusing to start with a broken preserved configuration. Restore it from a backup, then rerun the installer"
 fi
 
 if ((install_web)); then
@@ -706,8 +747,8 @@ if ((install_web)); then
     echo "  From another computer, open an SSH tunnel in a separate terminal:"
     echo "    ssh -N -L 8080:127.0.0.1:8080 <ssh-user>@<server-address>"
     echo "  Keep it open, then visit http://127.0.0.1:8080 on your computer."
-    echo "  In Rules and filters, add each log source by its absolute path and format."
-    echo "  Save, then apply the configuration with:"
+    echo "  In Rules and filters, review the log sources or add any missing paths."
+    echo "  If you change the configuration, save it and apply it with:"
     echo "    sudo systemctl restart ${service_name}"
 fi
 

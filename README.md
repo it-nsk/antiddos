@@ -34,8 +34,9 @@ ssh -N -L 18080:127.0.0.1:8080 <ssh-user>@<server-address>
 
 Затем откройте `http://127.0.0.1:18080`.
 
-В **Правила и фильтры → Источники логов → Добавить источник** указать имя,
-абсолютный путь и формат. Доступны Nginx access, Nginx error, OpenSSH auth.log и
+Проверьте список в **Источники логов**. Для недостающего журнала нажмите
+**Добавить источник** и укажите имя, абсолютный путь и формат.
+Доступны Nginx access, Nginx error, OpenSSH auth.log и
 UFW/kernel netfilter. При сохранении daemon сам проверяет существование файла и
 право чтения. Для нового источника UI одновременно создаёт безопасное базовое
 правило с действием `dry_run`:
@@ -77,6 +78,23 @@ safe starting hypotheses, not universal constants. Run them in `dry_run` for
 24--72 hours, investigate detections, whitelist known monitors/proxies, then
 adjust windows and thresholds. CAPTCHA and nftables are a separate explicit
 rollout and require no Nginx change during this monitoring phase.
+
+### Автопоиск журналов Nginx при установке
+
+При первой установке LogBan читает конфигурацию через `nginx -T` с учётом
+`include` и наследования настроек. Установщик проверяет формат и доступ к
+файлам от имени `antiddos`. Причины пропуска недоступных файлов выводятся в
+терминал.
+
+В `/etc/antiddos/config.json` каждый найденный и проверенный access- или
+error-лог добавляется один раз. Для него включается базовое правило
+наблюдения в `dry_run`. Источники и правила видны в панели.
+
+Повторная установка сохраняет существующий конфиг. Для ручного выбора одного
+combined access-лога при первой установке используйте `--log-file /путь/к/access.log`.
+Если автопоиск недоступен, установщик создаст конфиг из шаблона. Автопоиск
+включается в релизах с поддержкой обнаружения, а в рабочей копии его можно
+проверить командой `sudo bash scripts/install.sh --local --web` после сборки.
 
 <a id="nginx-custom-log-format"></a>
 ### Как найти `log_format` для Nginx custom access
