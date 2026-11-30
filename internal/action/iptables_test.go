@@ -54,6 +54,19 @@ func TestIPTablesAddsAddressToFamilySetWithRemainingTimeout(t *testing.T) {
 	}
 }
 
+func TestIPTablesRejectsTimeoutBeyondIPSetLimit(t *testing.T) {
+	now := time.Date(2026, time.November, 9, 10, 0, 0, 0, time.UTC)
+	called := false
+	backend := IPTables{now: func() time.Time { return now }, run: func(_ context.Context, _ string, _ ...string) ([]byte, error) {
+		called = true
+		return nil, nil
+	}}
+	result := backend.Apply(context.Background(), BlockRequest{IP: netip.MustParseAddr("192.0.2.10"), RuleID: "hard", ExpiresAt: now.Add(time.Duration(IPSetMaxTimeoutSeconds+1) * time.Second)})
+	if result.Status != StatusFailed || result.Err == nil || called {
+		t.Fatalf("Apply result = %#v, command called = %v", result, called)
+	}
+}
+
 func TestIPTablesInitializeUsesOnlyTaggedRules(t *testing.T) {
 	var commands [][]string
 	backend := IPTables{IPTablesBinary: "iptables-test", IP6TablesBinary: "ip6tables-test", IPSetBinary: "ipset-test", BlockTCPPorts: []uint16{80, 443}, run: func(_ context.Context, binary string, args ...string) ([]byte, error) {

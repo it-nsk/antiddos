@@ -28,7 +28,7 @@ function initBlocks(items) {
   ipInput.addEventListener('input', updateIPValidity);
   updateIPValidity();
   durationSelect.replaceChildren();
-  for (const [label, duration] of [['5 минут','5m'],['1 час','1h'],['1 день','24h'],['7 дней','168h'],['30 дней','720h'],['Своё значение','custom']]) {
+  for (const [label, duration] of [['5 минут','5m'],['1 час','1h'],['1 день','24h'],['7 дней','168h'],['24 дня','576h'],['Своё значение','custom']]) {
       const option=document.createElement('option'); option.value=duration; option.textContent=label + (duration !== 'custom' ? ' (' + duration + ')' : ''); durationSelect.append(option);
   }
   durationSelect.addEventListener('change', () => { customDuration.hidden = durationSelect.value !== 'custom'; });
@@ -55,8 +55,10 @@ function initBlocks(items) {
   }
   function parseDuration(value) {
     const match = /^(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m)?(?:(\d+(?:\.\d+)?)s)?$/.exec(value.trim());
-    if (!match || !match[0].replace(/[hms]/g, '').trim() || !(Number(match[1]||0)*3600 + Number(match[2]||0)*60 + Number(match[3]||0) > 0)) throw new Error('Укажите срок в формате 15m, 2h30m или 720h');
-    return (Number(match[1]||0)*3600 + Number(match[2]||0)*60 + Number(match[3]||0)) * 1000;
+    const seconds = Number(match?.[1]||0)*3600 + Number(match?.[2]||0)*60 + Number(match?.[3]||0);
+    if (!match || !match[0].replace(/[hms]/g, '').trim() || !(seconds > 0)) throw new Error('Укажите срок в формате 15m, 2h30m или 576h');
+    if (seconds > 2147483) throw new Error('ipset поддерживает не более 596ч 31м 23с. Для более долгой блокировки выберите nftables.');
+    return seconds * 1000;
   }
   submit.addEventListener('click', async () => {
     formError.hidden = true; submit.disabled = true;

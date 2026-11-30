@@ -1,4 +1,7 @@
 function initRules(samples, sourceList) {
+  // ipset rejects timeouts larger than INT_MAX/HZ (on supported hosts, this
+  // is 2,147,483 seconds). Keep the UI below that hard kernel limit.
+  const ipsetMaxTimeoutSeconds = 2147483;
   const get = id => document.getElementById('rule-' + id);
   const form = get('form');
   // Validation is performed explicitly in the submit handler so an invalid
@@ -152,13 +155,13 @@ function initRules(samples, sourceList) {
     get('action').disabled = !editable;
     get('action').title = '';
     const duration = draft.blockDuration || '';
-    get('block-duration').value = ['5m','15m','1h','24h','168h','720h','permanent',''].includes(duration) ? duration : 'custom';
+    get('block-duration').value = ['5m','15m','1h','24h','168h','576h','permanent',''].includes(duration) ? duration : 'custom';
     get('block-duration-custom').value = get('block-duration').value === 'custom' ? duration : '';
     const repeatEnabled = Number(draft.repeatBlockMultiplier) > 1;
     get('repeat-enabled').checked = repeatEnabled;
     get('repeat-multiplier').value = String(repeatEnabled ? draft.repeatBlockMultiplier : 2);
     const repeatMax = draft.repeatBlockMaxDuration || '24h';
-    get('repeat-max-duration').value = ['15m','1h','24h','168h','720h'].includes(repeatMax) ? repeatMax : 'custom';
+    get('repeat-max-duration').value = ['15m','1h','24h','168h','576h'].includes(repeatMax) ? repeatMax : 'custom';
     get('repeat-max-custom').value = get('repeat-max-duration').value === 'custom' ? repeatMax : '';
     get('captcha-ttl').value = draft.captchaTTL || configState.config.soft_block?.cookie_ttl || '30m';
     updateActionFields();
@@ -190,6 +193,7 @@ function initRules(samples, sourceList) {
     const custom = get('block-duration').value === 'custom';
     get('block-duration-custom').hidden = !custom || !firewall;
     get('block-duration-help').hidden = !custom || !firewall;
+    get('ipset-duration-help').hidden = action !== 'iptables';
     const repeatCustom = get('repeat-max-duration').value === 'custom';
     get('repeat-max-custom').hidden = !progressive || !repeatCustom;
     if (progressive) {
@@ -244,6 +248,24 @@ function initRules(samples, sourceList) {
     get('state').textContent = get('enabled').checked ? 'Включено' : 'Выключено';
   }
 
+  function durationSeconds(value) {
+    const units = {ns: 1e-9, us: 1e-6, 'µs': 1e-6, ms: 1e-3, s: 1, m: 60, h: 3600};
+    const tokens = value.match(/(\d+(?:\.\d+)?|\.\d+)(ns|us|µs|ms|s|m|h)/g);
+    if (!tokens || tokens.join('') !== value) return null;
+    return tokens.reduce((total, token) => {
+      const match = token.match(/(\d+(?:\.\d+)?|\.\d+)(ns|us|µs|ms|s|m|h)/);
+      return total + Number(match[1]) * units[match[2]];
+    }, 0);
+  }
+
+  function validateIPSetDuration(value, control) {
+    if (get('action').value !== 'iptables' || !value || value === 'permanent') return;
+    const seconds = durationSeconds(value);
+    if (seconds !== null && seconds > ipsetMaxTimeoutSeconds) {
+      control.setCustomValidity('iptables+ipset поддерживает не более 596ч 31м 23с. Для более долгой блокировки выберите nftables.');
+    }
+  }
+
   get('enabled').addEventListener('change', updateStateLabel);
   get('action').addEventListener('change', updateActionFields);
   get('block-duration').addEventListener('change', updateActionFields);
@@ -279,9 +301,11 @@ function initRules(samples, sourceList) {
     if (rule.blockDuration && rule.blockDuration !== 'permanent' && !/^(?=.*\d)(?:\d+(?:ns|us|µs|ms|s|m|h))+$/i.test(rule.blockDuration)) {
       get('block-duration-custom').setCustomValidity('Укажите длительность, например 90s, 15m или 2h30m.');
     }
+    validateIPSetDuration(rule.blockDuration, get('block-duration-custom'));
     if (rule.repeatBlockMultiplier > 1 && (!/^(?=.*\d)(?:\d+(?:ns|us|µs|ms|s|m|h))+$/i.test(rule.repeatBlockMaxDuration) || rule.repeatBlockMaxDuration === 'permanent')) {
       get('repeat-max-custom').setCustomValidity('Укажите положительный максимальный срок, например 2h или 24h.');
     }
+    if (rule.repeatBlockMultiplier > 1) validateIPSetDuration(rule.repeatBlockMaxDuration, get('repeat-max-custom'));
     rule.captchaTTL = get('captcha-ttl').value;
     rule.enabled = get('enabled').checked;
     rule.threshold = Number(rule.threshold);

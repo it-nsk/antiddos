@@ -172,6 +172,16 @@ func TestRuleBlockDurationOverrideAndPermanentNFTables(t *testing.T) {
 	}
 }
 
+func TestIPTablesRejectsDurationsBeyondIPSetLimit(t *testing.T) {
+	_, err := decode(strings.NewReader(`{"log_file":"/tmp/access.log","block_mode":"iptables","block_duration":"2147484s","engine":{"rules":[{"id":"too-long","path_regex":"^/$","window":"5s","threshold":1,"group_by":"ip"}]}}`), "test", "")
+	if err == nil || !strings.Contains(err.Error(), "use nftables") {
+		t.Fatalf("err = %v, want ipset limit guidance", err)
+	}
+	if _, err := decode(strings.NewReader(`{"log_file":"/tmp/access.log","block_mode":"nftables","block_duration":"720h","engine":{"rules":[{"id":"month","path_regex":"^/$","window":"5s","threshold":1,"group_by":"ip"}]}}`), "test", ""); err != nil {
+		t.Fatalf("nftables must accept a 30-day block: %v", err)
+	}
+}
+
 func TestLegacyEnforcementModesOverrideProspectiveRuleActions(t *testing.T) {
 	for _, mode := range []string{BlockModeNFTables, BlockModeSoftBlock} {
 		document := `{"log_sources":{"web":{"path":"/tmp/web.log","format":"nginx_custom","log_format":"$remote_addr [$time_local] \"$request\" $status $antiddos_response_origin"}},"block_mode":"` + mode + `","soft_block":{"cookie_ttl":"30m","sites":{"main":{"hosts":["example.test"],"log_sources":["web"]}}},"engine":{"rules":[{"id":"r","action":"dry_run","log_source":"web","path_regex":"^/$","window":"5s","threshold":5,"group_by":"ip"}]}}`

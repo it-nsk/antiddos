@@ -11,9 +11,13 @@ import (
 )
 
 const (
-	IPSetIPv4       = "antiddos_blocked_ipv4"
-	IPSetIPv6       = "antiddos_blocked_ipv6"
-	ipTablesComment = "antiddos-managed"
+	IPSetIPv4 = "antiddos_blocked_ipv4"
+	IPSetIPv6 = "antiddos_blocked_ipv6"
+	// ipset's maximum timeout is INT_MAX/HZ seconds (2,147,483 on the
+	// supported hosts). Larger values are rejected by ipset rather than
+	// silently becoming a shorter ban.
+	IPSetMaxTimeoutSeconds int64 = 2147483
+	ipTablesComment              = "antiddos-managed"
 )
 
 // IPTables uses ipset for expiring address membership and iptables/ip6tables
@@ -107,6 +111,9 @@ func (iptables *IPTables) Apply(ctx context.Context, request BlockRequest) Resul
 	seconds := int64(request.ExpiresAt.Sub(now) / time.Second)
 	if seconds < 1 {
 		return Result{Status: StatusFailed, IP: request.IP, ExpiresAt: request.ExpiresAt, Err: fmt.Errorf("block request has less than one second remaining")}
+	}
+	if seconds > IPSetMaxTimeoutSeconds {
+		return Result{Status: StatusFailed, IP: request.IP, ExpiresAt: request.ExpiresAt, Err: fmt.Errorf("ipset timeout %d seconds exceeds its maximum of %d seconds; use nftables for longer blocks", seconds, IPSetMaxTimeoutSeconds)}
 	}
 	ip := request.IP.Unmap()
 	set, err := ipSetForAddress(ip)

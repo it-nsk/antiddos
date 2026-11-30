@@ -24,6 +24,13 @@ const DefaultDatabasePath = "/var/lib/antiddos/antiddos.sqlite"
 const DefaultBlockMode = "dry_run"
 const DefaultBlockDuration = 5 * time.Minute
 
+// IPSetMaxTimeout is the largest timeout accepted by ipset.  It is smaller
+// than 30 days: ipset stores the timeout in a kernel jiffies-based field.
+// Keep this limit here as configuration validation, in addition to the
+// defensive check in the iptables action, so an unsupported configuration
+// never reaches a live host.
+const IPSetMaxTimeout = 2147483 * time.Second
+
 const (
 	BlockModeDryRun    = "dry_run"
 	BlockModeNFTables  = "nftables"
@@ -286,19 +293,19 @@ func decode(input io.Reader, path, logFile string) (Config, error) {
 	if blockMode != BlockModeDryRun && blockMode != BlockModeNFTables && blockMode != BlockModeIPTables && blockMode != BlockModeSoftBlock && blockMode != BlockModeHybrid {
 		return Config{}, fmt.Errorf("config %q: unsupported block_mode %q", path, blockMode)
 	}
-	if err := validateRuleActions(blockMode, engineConfig); err != nil {
-		return Config{}, fmt.Errorf("config %q: %w", path, err)
-	}
-	softBlock, err := parseSoftBlock(raw.SoftBlock, blockMode, logSources, engineConfig)
-	if err != nil {
-		return Config{}, fmt.Errorf("config %q: %w", path, err)
-	}
 	blockDuration := DefaultBlockDuration
 	if raw.BlockDuration != "" {
 		blockDuration, err = time.ParseDuration(raw.BlockDuration)
 		if err != nil {
 			return Config{}, fmt.Errorf("config %q: block_duration: %w", path, err)
 		}
+	}
+	if err := validateRuleActions(blockMode, blockDuration, engineConfig); err != nil {
+		return Config{}, fmt.Errorf("config %q: %w", path, err)
+	}
+	softBlock, err := parseSoftBlock(raw.SoftBlock, blockMode, logSources, engineConfig)
+	if err != nil {
+		return Config{}, fmt.Errorf("config %q: %w", path, err)
 	}
 	blockTCPPorts := make([]uint16, 0, len(raw.BlockTCPPorts))
 	seenPorts := make(map[int]struct{}, len(raw.BlockTCPPorts))
@@ -728,7 +735,7 @@ func canonicalHTTPMethods(values []string) ([]string, error) {
 	return result, nil
 }
 
-func validateRuleActions(mode string, engine EngineConfig) error {
+func validateRuleActions(mode string, defaultDuration time.Duration, engine EngineConfig) error {
 	for index, rule := range engine.Rules {
 		action := rule.Action
 		if mode == BlockModeHybrid && action == "" {
@@ -753,6 +760,18 @@ func validateRuleActions(mode string, engine EngineConfig) error {
 		}
 		if rule.BlockPermanent && effective == RuleActionIPTables {
 			return fmt.Errorf("engine.rules[%d]: permanent blocks require nftables", index)
+		}
+		if effective == RuleActionIPTables {
+			duration := defaultDuration
+			if rule.BlockDuration != 0 {
+				duration = rule.BlockDuration
+			}
+			if duration > IPSetMaxTimeout {
+				return fmt.Errorf("engine.rules[%d]: iptables+ipset supports block_duration up to %s; use nftables for longer blocks", index, IPSetMaxTimeout)
+			}
+			if rule.RepeatBlockMaxDuration > IPSetMaxTimeout {
+				return fmt.Errorf("engine.rules[%d]: iptables+ipset supports repeat_block_max_duration up to %s; use nftables for longer blocks", index, IPSetMaxTimeout)
+			}
 		}
 		if (effective == RuleActionSoftBlock || effective == RuleActionNFTables || effective == RuleActionIPTables) && rule.GroupBy != "ip" {
 			return fmt.Errorf("engine.rules[%d]: effective action %q requires group_by %q", index, effective, "ip")
