@@ -112,6 +112,51 @@ func TestHistoryRunUsesConfiguredRulesAndRecordsBackdatedDetections(t *testing.T
 	}
 }
 
+func TestHistoryRunSnapshotCurrentUsesEveryConfiguredSource(t *testing.T) {
+	root := t.TempDir()
+	logs := filepath.Join(root, "logs")
+	if err := os.Mkdir(logs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"site-a.log", "site-b.log"} {
+		contents := `192.0.2.25 - - [01/Jan/2024:00:00:01 +0000] "GET /login HTTP/1.1" 401 12 "-" "scanner"` + "\n" +
+			`192.0.2.25 - - [01/Jan/2024:00:00:02 +0000] "GET /login HTTP/1.1" 401 12 "-" "scanner"` + "\n"
+		if err := os.WriteFile(filepath.Join(logs, name), []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	liveDB := filepath.Join(root, "antiddos.sqlite")
+	configFile := filepath.Join(root, "config.json")
+	document := `{"log_sources":{"a":{"path":"` + filepath.Join(logs, "site-a.log") + `","format":"nginx_combined"},"b":{"path":"` + filepath.Join(logs, "site-b.log") + `","format":"nginx_combined"}},"database_path":"` + liveDB + `","engine":{"rules":[{"id":"a-login","log_source":"a","path_regex":"^/login$","statuses":[401],"window":"10s","threshold":2,"group_by":"ip"},{"id":"b-login","log_source":"b","path_regex":"^/login$","statuses":[401],"window":"10s","threshold":2,"group_by":"ip"}]}}`
+	if err := os.WriteFile(configFile, []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := executeCommand(context.Background(), []string{"history", "run", "--config", configFile, "--snapshot-current", "--work-directory", root}, slog.Default(), &output); err != nil {
+		t.Fatalf("history run: %v\n%s", err, output.String())
+	}
+	for _, source := range []string{"source=a", "source=b"} {
+		if !strings.Contains(output.String(), source) {
+			t.Fatalf("output missing %q:\n%s", source, output.String())
+		}
+	}
+	db, err := sql.Open("sqlite3", liveDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var detections, blocks int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM detections`).Scan(&detections); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM active_blocks`).Scan(&blocks); err != nil {
+		t.Fatal(err)
+	}
+	if detections != 2 || blocks != 0 {
+		t.Fatalf("detections=%d blocks=%d, want 2 and 0", detections, blocks)
+	}
+}
+
 func TestHistoryRunRequiresTwoExplicitArchiveEnforcementFlags(t *testing.T) {
 	for _, args := range [][]string{{"history", "run", "--apply-blocks"}, {"history", "run", "--confirm-archive-blocks"}} {
 		var output bytes.Buffer
