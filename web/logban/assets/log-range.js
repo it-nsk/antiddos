@@ -3,7 +3,7 @@ function createTimeRange(prefix, snapshot, duration, onChange) {
   const content = document.getElementById('time-range-template').content.cloneNode(true);
   for (const part of content.querySelectorAll('[data-range-part]')) part.id = prefix + '-' + part.dataset.rangePart;
   get('range-control').append(content);
-  const toggle = get('range-toggle'), form = get('range-form');
+  const toggle = get('range-toggle'), refresh = get('range-refresh'), form = get('range-form');
   const from = get('from'), to = get('to');
   const timezone = get('timezone'), timezoneReset = get('timezone-reset');
   const day = 86400000;
@@ -126,6 +126,7 @@ function createTimeRange(prefix, snapshot, duration, onChange) {
     timezone.value = browserZone;
     timezone.dispatchEvent(new Event('change'));
   });
+  refresh.addEventListener('click', onChange);
   form.onsubmit = event => {
     event.preventDefault();
     for (const field of [from, to]) {
@@ -158,6 +159,11 @@ function createTimeRange(prefix, snapshot, duration, onChange) {
     current: () => applied,
     set(start, finish) {
       if (!Number.isFinite(start) || !Number.isFinite(finish) || finish <= start) return;
+      // Dashboard data is stored in 15-second buckets. Snap a mouse selection
+      // before requesting it, so the server does not have to move it afterwards.
+      start = Math.floor(start / 15000) * 15000;
+      finish = Math.ceil(finish / 15000) * 15000;
+      if (finish <= start) finish = start + 15000;
       if (!zoomBase) zoomBase = applied.slice();
       applied = [start, finish];
       following = false;

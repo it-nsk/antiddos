@@ -182,8 +182,11 @@ collect_registration_preview() {
 save_registration_profile() {
     local temporary created_at
 
-    ((registration_requested)) || return
-    [[ -n "$registration_email" ]] || return
+    ((registration_requested)) || return 0
+    # An empty email intentionally skips optional registration.  Be explicit
+    # about success: a bare `return` would preserve the failed test status and
+    # make the top-level installer exit under `set -e` after step 3.
+    [[ -n "$registration_email" ]] || return 0
     [[ ! -L "$registration_profile_path" ]] || fail "refusing symlink registration profile path"
     if [[ -e "$registration_profile_path" && ! -f "$registration_profile_path" ]]; then
         fail "registration profile path is not a regular file: ${registration_profile_path}"

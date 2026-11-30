@@ -19,10 +19,6 @@ async function loadPanel() {
     try {
       const data = await requestAPI('dashboard?'+query);
       if(seq !== sequence) return;
-      if ((data.from * 1000 !== Math.floor(start / 1000) * 1000 || data.to * 1000 !== Math.ceil(end / 1000) * 1000) && range.set) {
-        range.set(data.from * 1000, data.to * 1000);
-        return;
-      }
       const detections = [...(data.detections || [])];
       let cursor = data.next_before;
       // A historical range can contain hundreds of thousands of detections.
@@ -70,10 +66,13 @@ async function loadPanel() {
   await refresh();
   setInterval(async()=>{
     if(document.hidden || controllerBusy) return;
+    if (!range.following()) return;
     const [start, end] = range.current();
     if(end - start > 24 * 60 * 60 * 1000) return;
     controllerBusy=true;
-    try { range.advance(0,Date.now());await refresh(); }
+    try {
+      if (range.advance(0,Date.now())) await refresh();
+    }
     finally { controllerBusy=false; }
   },10000);
   if(configState.restart_required) showBackendStatus('Настройки сохранены. Перезапустите antiddos для применения.');

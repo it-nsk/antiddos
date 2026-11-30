@@ -152,9 +152,17 @@
 .system-plot { position: relative; height: 70px; margin-block: 8px; }
 #system-metrics .system-plot { height: 180px; }
 .system-plot .series-tooltip { top: 4px; right: 4px; white-space: pre-line; }
+.sidebar-account .nav-item, .sidebar-account .nav-link { min-width: 0; }
 .sidebar-account .nav-link { display: flex; align-items: center; }
 .sidebar-account .nav-icon { display: flex; justify-content: center; flex: 0 0 1.5rem; }
-.sidebar-account .nav-link > span { padding-inline-start: .5rem; }
+.sidebar-account .nav-link > span {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  padding-inline-start: .5rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .block-submit { min-width: 2.5rem; height: 2.375rem; margin-top: 1.9rem; }
 .block-duration-controls { display: flex; gap: .5rem; align-items: center; }
 .block-duration-controls select { min-width: 0; flex: 1 1 auto; }
