@@ -97,6 +97,9 @@ func (store *Store) PutSoftBlockLease(ctx context.Context, lease SoftBlockLease)
 	if err := insertSoftBlockEvent(ctx, tx, "created", "threshold", lease, lease.CreatedAt); err != nil {
 		return false, err
 	}
+	if err := insertBlockHistory(ctx, tx, lease.IP, lease.RuleID, "soft_block", lease.CreatedAt, lease.ExpiresAt); err != nil {
+		return false, err
+	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("commit soft-block decision: %w", err)
 	}

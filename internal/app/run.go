@@ -173,6 +173,10 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) error {
 	}
 	manager.SetRuleDurations(ruleBlockDurations, permanentRuleBlocks)
 	manager.SetRepeatRules(repeatRuleBlocks)
+	manager.SetRuleActions(ruleActions)
+	if err := database.BackfillBlockHistoryActions(ctx, ruleActions); err != nil {
+		return fmt.Errorf("backfill block action history: %w", err)
+	}
 	isFirewallWhitelisted := func(ip netip.Addr, ruleID string) bool {
 		if ruleActions[ruleID] != config.RuleActionNFTables && ruleActions[ruleID] != config.RuleActionIPTables {
 			for _, ruleEngine := range ruleEngines {
@@ -479,7 +483,11 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) error {
 					logger.Error("persist active block", "ip", result.IP, "error", err)
 				}
 			} else if actionName == config.RuleActionDryRun {
-				logger.Info("rule action skipped", "action", config.RuleActionDryRun, "rule", evaluation.Detection.RuleID, "group", evaluation.Detection.GroupValue)
+				result, err := manager.Observe(ctx, *evaluation.Detection, time.Now())
+				logBlockResult(logger, result, true)
+				if err != nil {
+					logger.Error("persist observed block", "ip", result.IP, "error", err)
+				}
 			}
 		}
 		if violating {

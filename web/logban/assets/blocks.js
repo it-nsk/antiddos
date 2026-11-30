@@ -1,4 +1,4 @@
-function initBlocks(items) {
+function initBlocks(items, manualAction) {
   const list = document.getElementById('block-list');
   const search = document.getElementById('block-search');
   const status = document.getElementById('block-status');
@@ -10,6 +10,7 @@ function initBlocks(items) {
   const submit = document.getElementById('block-submit');
   const formError = document.getElementById('block-form-error');
   const ipError = document.getElementById('block-ip-error');
+  const pager = createTablePager(name => document.getElementById('block-' + name), render);
   function validIP(text) {
     const ipv6 = text.includes(':');
     if (!ipv6) { const octets=text.split('.'); return octets.length===4 && octets.every(n=>/^(0|[1-9]\d{0,2})$/.test(n)&&Number(n)<=255); }
@@ -28,7 +29,11 @@ function initBlocks(items) {
   ipInput.addEventListener('input', updateIPValidity);
   updateIPValidity();
   durationSelect.replaceChildren();
-  for (const [label, duration] of [['5 минут','5m'],['1 час','1h'],['1 день','24h'],['7 дней','168h'],['24 дня','576h'],['Своё значение','custom']]) {
+  const usesIPSet = manualAction === 'iptables';
+  const durations = usesIPSet
+    ? [['5 минут','5m'],['1 час','1h'],['1 день','24h'],['7 дней','168h'],['24 дня','576h'],['Своё значение','custom']]
+    : [['5 минут','5m'],['1 час','1h'],['1 день','24h'],['7 дней','168h'],['30 дней','720h'],['1 год','8760h'],['Своё значение','custom']];
+  for (const [label, duration] of durations) {
       const option=document.createElement('option'); option.value=duration; option.textContent=label + (duration !== 'custom' ? ' (' + duration + ')' : ''); durationSelect.append(option);
   }
   durationSelect.addEventListener('change', () => { customDuration.hidden = durationSelect.value !== 'custom'; });
@@ -48,8 +53,6 @@ function initBlocks(items) {
   async function unblock(ip) {
     try {
       await requestAPI('blocks/unblock', 'POST', {ip});
-      const index = items.findIndex(item => item.ip === ip);
-      if(index >= 0) items.splice(index, 1);
       render();
     } catch(error) { showBackendStatus(error.message); }
   }
@@ -57,7 +60,7 @@ function initBlocks(items) {
     const match = /^(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m)?(?:(\d+(?:\.\d+)?)s)?$/.exec(value.trim());
     const seconds = Number(match?.[1]||0)*3600 + Number(match?.[2]||0)*60 + Number(match?.[3]||0);
     if (!match || !match[0].replace(/[hms]/g, '').trim() || !(seconds > 0)) throw new Error('Укажите срок в формате 15m, 2h30m или 576h');
-    if (seconds > 2147483) throw new Error('ipset поддерживает не более 596ч 31м 23с. Для более долгой блокировки выберите nftables.');
+    if (usesIPSet && seconds > 2147483) throw new Error('ipset поддерживает не более 596ч 31м 23с. Для более долгой блокировки выберите nftables.');
     return seconds * 1000;
   }
   submit.addEventListener('click', async () => {
@@ -69,8 +72,8 @@ function initBlocks(items) {
       const duration = parseDuration(durationSelect.value === 'custom' ? customDuration.value : durationSelect.value);
       const expiresAt = new Date(Date.now() + duration);
       await requestAPI('blocks', 'POST', {ip, rule_id: 'manual', expires_at: expiresAt.toISOString()});
-      items.push({ip, rule: 'manual', started_at: Math.floor(Date.now()/1000), expires_at: Math.floor(expiresAt.getTime()/1000), origin:'external'});
-      ipInput.value = ''; render();
+      items.unshift({ip, rule: 'manual', action: 'block', started_at: Math.floor(Date.now()/1000), expires_at: Math.floor(expiresAt.getTime()/1000), origin:'detected'});
+      ipInput.value = ''; pager.showRow(0); render();
     } catch(error) { formError.textContent = error.message; formError.hidden = false; }
     finally { submit.disabled = false; }
   });
@@ -79,22 +82,30 @@ function initBlocks(items) {
     startedHeader.textContent = 'Дата добавления (' + label + ')';
     expiresHeader.textContent = 'Дата снятия (' + label + ')';
     list.replaceChildren();
-    for(const item of items.filter(item=>item.ip.toLowerCase().includes(search.value.trim().toLowerCase()))) {
+    const now = Math.floor(Date.now()/1000);
+    const filtered = items.filter(item=>item.ip.toLowerCase().includes(search.value.trim().toLowerCase()));
+    for(const item of pager.rows(filtered)) {
       const row = list.insertRow();
-      for(const value of [item.ip,item.rule || 'Внешняя блокировка',time(item.started_at)])
+      const actionNames = {dry_run:'Наблюдение', nftables:'Блокировка nftables', iptables:'Блокировка iptables', soft_block:'Проверка CAPTCHA', custom:'Своё действие', manual:'Ручная блокировка', external:'Внешний firewall', observe:'Наблюдение', block:'Блокировка (исторический тип не определён)'};
+      const action = actionNames[item.action] || item.action;
+      const state = item.expires_at > now ? 'Активно' : 'Истекло';
+      for(const value of [item.ip,item.rule || 'Внешняя блокировка',action,time(item.started_at)])
         row.insertCell().textContent=value;
       row.insertCell().textContent = time(item.expires_at);
-      const action = row.insertCell();
-      const remove = document.createElement('button');
-      remove.type = 'button'; remove.className = 'btn btn-danger btn-sm'; remove.textContent = '×';
-      remove.title = 'Снять блокировку'; remove.setAttribute('aria-label', 'Снять блокировку ' + item.ip);
-      remove.addEventListener('click', () => unblock(item.ip));
-      action.append(remove);
+      row.insertCell().textContent = state;
+      const controls = row.insertCell();
+      if (!['dry_run', 'observe', 'soft_block'].includes(item.action) && item.expires_at > now) {
+        const remove = document.createElement('button');
+        remove.type = 'button'; remove.className = 'btn btn-danger btn-sm'; remove.textContent = '×';
+        remove.title = 'Снять блокировку'; remove.setAttribute('aria-label', 'Снять блокировку ' + item.ip);
+        remove.addEventListener('click', () => unblock(item.ip));
+        controls.append(remove);
+      }
     }
-    if(!list.rows.length) { const cell=list.insertRow().insertCell();cell.colSpan=4;cell.textContent='Активных блокировок нет.'; }
+    if(!list.rows.length) { const cell=list.insertRow().insertCell();cell.colSpan=7;cell.textContent='Записей о блокировках и наблюдениях нет.'; }
   }
-  status.textContent = 'Данные сервера. Нажмите ×, чтобы снять блокировку.';
-  search.addEventListener('input',render);
+  status.textContent = 'Журнал срабатываний хранится после истечения срока. Нажмите ×, чтобы снять активную реальную блокировку.';
+  search.addEventListener('input', () => { pager.showRow(0); render(); });
   document.addEventListener('logban-timezone', render);
   render();
   return render;

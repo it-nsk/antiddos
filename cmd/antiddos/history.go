@@ -44,8 +44,10 @@ database or invokes blocking actions.
 
 Run snapshots the source parser and enabled rules from the normal config,
 analyzes all matching archives in event-time order, and atomically appends the
-backdated traffic and dry-run detections to the configured database. It never
-invokes blocking unless both --apply-blocks and --confirm-archive-blocks are set.
+backdated traffic and dry-run detections to the configured database. By default
+eligible IP detections are kept as historical observation records; no firewall
+or soft-block action is invoked unless both --apply-blocks and
+--confirm-archive-blocks are set.
 
 With --snapshot-current, the selected source's active log is read through one
 open file descriptor up to its size at command start. Appends after that point
@@ -219,7 +221,7 @@ func historyRunCommand(ctx context.Context, args []string, out io.Writer) error 
 	if applyBlocks {
 		fmt.Fprintln(out, "Historical enforcement is enabled: eligible historical detections will create firewall blocks from now.")
 	} else {
-		fmt.Fprintln(out, "Enforcement is disabled: no blocks, soft-block decisions, or notifications will be created.")
+		fmt.Fprintln(out, "Enforcement is disabled: no real blocks, soft-block decisions, or notifications will be created; eligible IP detections will be recorded as observations.")
 	}
 	if snapshotCurrent {
 		fmt.Fprintf(out, "Current log snapshot enabled: %s (streamed to its starting byte boundary; no copy is created).\n", currentSnapshotPath)
@@ -261,6 +263,12 @@ func historyRunCommand(ctx context.Context, args []string, out io.Writer) error 
 			return err
 		}
 		fmt.Fprintf(out, "Historical enforcement applied: %d new firewall blocks; durations start now.\n", count)
+	} else {
+		count, err := recordHistoricalObservations(ctx, cfg, result.ImportID)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "Historical observations recorded: %d eligible IP detections; firewall unchanged.\n", count)
 	}
 	if !keepResult {
 		removeHistoryResultFiles(result.OutputPath)
@@ -354,7 +362,7 @@ func applyHistoricalBlocks(ctx context.Context, cfg config.Config, importID, det
 		}
 		result := backend.Apply(ctx, action.BlockRequest{IP: ip, RuleID: rule.ID, ExpiresAt: expires})
 		if result.Status == action.StatusApplied {
-			if err := store.RecordBlock(ctx, ip, rule.ID, now, expires); err != nil {
+			if err := store.RecordBlockWithAction(ctx, ip, rule.ID, mode, now, expires); err != nil {
 				return applied, err
 			}
 			applied++
@@ -363,6 +371,52 @@ func applyHistoricalBlocks(ctx context.Context, cfg config.Config, importID, det
 		}
 	}
 	return applied, nil
+}
+
+// recordHistoricalObservations writes a provenance-keyed audit projection for
+// archive detections.  Historical timestamps stay historical, and this path
+// never creates a lease or invokes an action backend.
+func recordHistoricalObservations(ctx context.Context, cfg config.Config, importID string) (int, error) {
+	store, err := storage.Open(cfg.DatabasePath)
+	if err != nil {
+		return 0, err
+	}
+	defer store.Close()
+	detections, err := store.HistoricalDetectionsForImport(ctx, importID)
+	if err != nil {
+		return 0, fmt.Errorf("read historical detections for observation: %w", err)
+	}
+	rules := make(map[string]config.RuleConfig, len(cfg.Engine.Rules))
+	for _, rule := range cfg.Engine.Rules {
+		rules[rule.ID] = rule
+	}
+	recorded := 0
+	for _, detection := range detections {
+		rule, ok := rules[detection.RuleID]
+		if !ok || rule.GroupBy != "ip" {
+			continue
+		}
+		ip, err := netip.ParseAddr(detection.TriggerIP)
+		if err != nil || ignoredHistoricalIP(cfg, rule, ip.Unmap()) {
+			continue
+		}
+		duration := cfg.BlockDuration
+		if rule.BlockDuration != 0 {
+			duration = rule.BlockDuration
+		}
+		expires := detection.EventTime.Add(duration)
+		if rule.BlockPermanent {
+			expires = time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC)
+		}
+		created, err := store.RecordHistoricalObservation(ctx, importID, detection.ID, ip.Unmap(), rule.ID, detection.EventTime, expires)
+		if err != nil {
+			return recorded, err
+		}
+		if created {
+			recorded++
+		}
+	}
+	return recorded, nil
 }
 
 func ignoredHistoricalIP(cfg config.Config, rule config.RuleConfig, ip netip.Addr) bool {
@@ -468,11 +522,15 @@ func historyPublishCommand(ctx context.Context, args []string, out io.Writer) er
 	if err != nil {
 		return err
 	}
+	count, observeErr := recordHistoricalObservations(ctx, cfg, result.Entry.ImportID)
+	if observeErr != nil {
+		return observeErr
+	}
 	if result.AlreadyPublished {
-		_, err = fmt.Fprintf(out, "Already published: import=%s\n", result.Entry.ImportID)
+		_, err = fmt.Fprintf(out, "Already published: import=%s; historical observations added: %d\n", result.Entry.ImportID, count)
 		return err
 	}
-	_, err = fmt.Fprintf(out, "Published historical result: import=%s source=%s period=[%s, %s) traffic samples=%d detections=%d; no actions, blocks, or soft-block decisions were created.\n", result.Entry.ImportID, result.Entry.SourceID, formatHistoryTime(result.Entry.From), formatHistoryTime(result.Entry.To), result.TrafficSamples, result.Detections)
+	_, err = fmt.Fprintf(out, "Published historical result: import=%s source=%s period=[%s, %s) traffic samples=%d detections=%d; %d historical observations were recorded, with no real blocks or soft-block decisions.\n", result.Entry.ImportID, result.Entry.SourceID, formatHistoryTime(result.Entry.From), formatHistoryTime(result.Entry.To), result.TrafficSamples, result.Detections, count)
 	return err
 }
 
@@ -519,7 +577,14 @@ func historyRewriteRuleCommand(ctx context.Context, args []string, out io.Writer
 	if err != nil {
 		return fmt.Errorf("rewrite historical rule: %w", err)
 	}
-	_, err = fmt.Fprintf(out, "Rewrote historical detections: rule=%s source=%s period=[%s, %s) detections=%d; traffic aggregates were preserved.\n", ruleID, sourceID, formatHistoryTime(from), formatHistoryTime(to), count)
+	if err := store.DeleteHistoricalObservations(ctx, importID, ruleID, from, to); err != nil {
+		return err
+	}
+	observations, err := recordHistoricalObservations(ctx, cfg, importID)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "Rewrote historical detections: rule=%s source=%s period=[%s, %s) detections=%d; traffic aggregates were preserved; historical observations added=%d.\n", ruleID, sourceID, formatHistoryTime(from), formatHistoryTime(to), count, observations)
 	return err
 }
 

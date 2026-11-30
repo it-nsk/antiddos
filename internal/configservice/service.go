@@ -56,6 +56,7 @@ type Document struct {
 	LogSources        []config.LogSourceConfig `json:"-"`
 	Sources           []Source                 `json:"sources"`
 	BlockMode         string                   `json:"-"`
+	ManualAction      string                   `json:"manual_action"`
 	SoftBlock         json.RawMessage          `json:"soft_block,omitempty"`
 }
 type Source struct {
@@ -125,7 +126,7 @@ func document(data []byte) (Document, error) {
 	if err != nil {
 		return Document{}, err
 	}
-	d := Document{Revision: revision(data), WhitelistRevision: config.WhitelistRevision(cfg), IgnoreIPs: cfg.Engine.IgnoreIPs, Rules: []Rule{}, Sources: []Source{}, BlockMode: cfg.BlockMode}
+	d := Document{Revision: revision(data), WhitelistRevision: config.WhitelistRevision(cfg), IgnoreIPs: cfg.Engine.IgnoreIPs, Rules: []Rule{}, Sources: []Source{}, BlockMode: cfg.BlockMode, ManualAction: config.ManualBlockAction(cfg)}
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return Document{}, err

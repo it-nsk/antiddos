@@ -1982,6 +1982,7 @@ function Blocks({ data, rules, admin, onReconcile, onUnblock }: { data: Dashboar
                 <th>IP</th>
                 <th>Источник лога</th>
                 <th>Правило</th>
+				<th>Действие</th>
 				<th>Происхождение</th>
                 <th>Заблокирован</th>
                 <th>Истекает</th>
@@ -1997,6 +1998,7 @@ function Blocks({ data, rules, admin, onReconcile, onUnblock }: { data: Dashboar
                   </td>
                   <td>{sourceByRule.get(b.rule) || "источник неизвестен"}</td>
                   <td>{b.rule}</td>
+				  <td>{{dry_run:"Наблюдение",nftables:"Блокировка nftables",iptables:"Блокировка iptables",soft_block:"Проверка CAPTCHA",custom:"Своё действие",manual:"Ручная блокировка",external:"Внешний firewall",observe:"Наблюдение",block:"Блокировка (исторический тип не определён)"}[b.action] || b.action}</td>
 				  <td>{b.origin === "external" ? "Внешний firewall" : "Обнаружение AntiDDoS"}</td>
                   <td>{dt(b.started_at)}</td>
                   <td>{dt(b.expires_at)}</td>

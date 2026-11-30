@@ -187,6 +187,19 @@ func UsesIPTables(cfg Config) bool {
 
 func UsesFirewall(cfg Config) bool { return UsesNFTables(cfg) || UsesIPTables(cfg) }
 
+// ManualBlockAction reports the firewall backend used by a block added from
+// the web interface. Prefer nftables when both backends are configured: it
+// supports durations beyond ipset's kernel timeout ceiling.
+func ManualBlockAction(cfg Config) string {
+	if UsesNFTables(cfg) {
+		return RuleActionNFTables
+	}
+	if UsesIPTables(cfg) {
+		return RuleActionIPTables
+	}
+	return RuleActionDryRun
+}
+
 type rawConfig struct {
 	LogFile       string                     `json:"log_file"`
 	LogSources    map[string]json.RawMessage `json:"log_sources"`

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/it-nsk/antiddos/internal/engine"
@@ -153,6 +154,18 @@ func (store *Store) createSchema(ctx context.Context) error {
 			expires_at_unix_ms INTEGER NOT NULL CHECK (expires_at_unix_ms > started_at_unix_ms),
 			origin TEXT NOT NULL DEFAULT 'detected' CHECK (origin IN ('detected','external'))
 		)`,
+		// block_history is an append-only audit of threshold outcomes.  Unlike
+		// active_blocks it is never pruned when a lease expires.
+		`CREATE TABLE IF NOT EXISTS block_history (
+			id INTEGER PRIMARY KEY,
+			ip TEXT NOT NULL,
+			rule_id TEXT NOT NULL,
+			action TEXT NOT NULL,
+			started_at_unix_ms INTEGER NOT NULL,
+			expires_at_unix_ms INTEGER NOT NULL CHECK (expires_at_unix_ms > started_at_unix_ms),
+			history_import_id TEXT,
+			history_detection_id INTEGER
+		)`,
 		`CREATE TABLE IF NOT EXISTS block_escalations (
 			rule_id TEXT NOT NULL,
 			ip TEXT NOT NULL,
@@ -252,6 +265,17 @@ func (store *Store) createSchema(ctx context.Context) error {
 		return err
 	}
 	for _, column := range []struct{ name, definition string }{
+		{"history_import_id", `TEXT`},
+		{"history_detection_id", `INTEGER`},
+	} {
+		if err := store.addColumnIfMissing(ctx, "block_history", column.name, column.definition); err != nil {
+			return err
+		}
+	}
+	if err := store.migrateBlockHistory(ctx); err != nil {
+		return err
+	}
+	for _, column := range []struct{ name, definition string }{
 		{"method", `TEXT NOT NULL DEFAULT ''`},
 		{"path", `TEXT NOT NULL DEFAULT ''`},
 		{"raw_query", `TEXT NOT NULL DEFAULT ''`},
@@ -274,6 +298,8 @@ func (store *Store) createSchema(ctx context.Context) error {
 		return err
 	}
 	for _, statement := range []string{
+		`CREATE INDEX IF NOT EXISTS block_history_started_idx ON block_history(started_at_unix_ms DESC)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS block_history_historical_detection_idx ON block_history(history_import_id,history_detection_id) WHERE history_import_id IS NOT NULL`,
 		`CREATE INDEX IF NOT EXISTS detections_event_time_idx ON detections(event_time_unix_ns)`,
 		`CREATE INDEX IF NOT EXISTS detections_trigger_ip_time_idx ON detections(trigger_ip, event_time_unix_ns)`,
 		`CREATE INDEX IF NOT EXISTS detections_grouping_time_idx ON detections(grouping_id, event_time_unix_ns)`,
@@ -285,7 +311,57 @@ func (store *Store) createSchema(ctx context.Context) error {
 			return fmt.Errorf("create SQLite index: %w", err)
 		}
 	}
+	// Preserve the useful part of the pre-journal state on upgrade.  This is
+	// deliberately idempotent, so opening the database never duplicates it.
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO block_history(ip,rule_id,action,started_at_unix_ms,expires_at_unix_ms)
+		SELECT ip,rule_id,CASE origin WHEN 'external' THEN 'external' ELSE 'block' END,started_at_unix_ms,expires_at_unix_ms
+		FROM active_blocks a WHERE NOT EXISTS (
+			SELECT 1 FROM block_history h WHERE h.ip=a.ip AND h.rule_id=a.rule_id AND h.started_at_unix_ms=a.started_at_unix_ms
+		)`); err != nil {
+		return fmt.Errorf("migrate active blocks into history: %w", err)
+	}
 	return nil
+}
+
+// migrateBlockHistory removes the early fixed action enum. Action IDs are
+// configuration values (dry_run, nftables, iptables, soft_block, custom), so
+// a fixed SQLite CHECK would make a new configured action unrecordable.
+func (store *Store) migrateBlockHistory(ctx context.Context) error {
+	var schema string
+	if err := store.db.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE type='table' AND name='block_history'`).Scan(&schema); err != nil {
+		return fmt.Errorf("inspect block history schema: %w", err)
+	}
+	if !strings.Contains(schema, "CHECK (action IN") {
+		return nil
+	}
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin block history migration: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE block_history_new (
+		id INTEGER PRIMARY KEY,
+		ip TEXT NOT NULL,
+		rule_id TEXT NOT NULL,
+		action TEXT NOT NULL,
+		started_at_unix_ms INTEGER NOT NULL,
+		expires_at_unix_ms INTEGER NOT NULL CHECK (expires_at_unix_ms > started_at_unix_ms),
+		history_import_id TEXT,
+		history_detection_id INTEGER
+	)`); err != nil {
+		return fmt.Errorf("create migrated block history: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO block_history_new(id,ip,rule_id,action,started_at_unix_ms,expires_at_unix_ms,history_import_id,history_detection_id)
+		SELECT id,ip,rule_id,action,started_at_unix_ms,expires_at_unix_ms,history_import_id,history_detection_id FROM block_history`); err != nil {
+		return fmt.Errorf("copy block history: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DROP TABLE block_history`); err != nil {
+		return fmt.Errorf("drop old block history: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `ALTER TABLE block_history_new RENAME TO block_history`); err != nil {
+		return fmt.Errorf("rename migrated block history: %w", err)
+	}
+	return tx.Commit()
 }
 
 func (store *Store) addColumnIfMissing(ctx context.Context, table, column, declaration string) error {
@@ -577,10 +653,21 @@ func (store *Store) RecordDetection(ctx context.Context, detection engine.Detect
 // block replace an expired record for the same IP; duplicate actions must not
 // call this method, so their original expiry is preserved.
 func (store *Store) RecordBlock(ctx context.Context, ip netip.Addr, ruleID string, startedAt, expiresAt time.Time) error {
-	if !ip.IsValid() || ruleID == "" || !expiresAt.After(startedAt) {
+	return store.RecordBlockWithAction(ctx, ip, ruleID, "block", startedAt, expiresAt)
+}
+
+// RecordBlockWithAction persists an applied action and its active firewall
+// lease. action is the effective configured rule action.
+func (store *Store) RecordBlockWithAction(ctx context.Context, ip netip.Addr, ruleID, action string, startedAt, expiresAt time.Time) error {
+	if !ip.IsValid() || ruleID == "" || action == "" || !expiresAt.After(startedAt) {
 		return fmt.Errorf("invalid block record")
 	}
-	_, err := store.db.ExecContext(ctx, `INSERT INTO active_blocks (
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin block record: %w", err)
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, `INSERT INTO active_blocks (
 		ip, rule_id, started_at_unix_ms, expires_at_unix_ms, origin
 	) VALUES (?, ?, ?, ?, 'detected')
 	ON CONFLICT(ip) DO UPDATE SET
@@ -591,6 +678,93 @@ func (store *Store) RecordBlock(ctx context.Context, ip netip.Addr, ruleID strin
 		ip.Unmap().String(), ruleID, startedAt.UnixMilli(), expiresAt.UnixMilli())
 	if err != nil {
 		return fmt.Errorf("record active block for %s: %w", ip, err)
+	}
+	if err := insertBlockHistory(ctx, tx, ip, ruleID, action, startedAt, expiresAt); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit block record: %w", err)
+	}
+	return nil
+}
+
+// RecordObservedBlock records a threshold crossing in observation mode.  It
+// intentionally does not create an active firewall lease.
+func (store *Store) RecordObservedBlock(ctx context.Context, ip netip.Addr, ruleID string, startedAt, expiresAt time.Time) error {
+	if !ip.IsValid() || ruleID == "" || !expiresAt.After(startedAt) {
+		return fmt.Errorf("invalid observed block record")
+	}
+	if err := insertBlockHistory(ctx, store.db, ip, ruleID, "dry_run", startedAt, expiresAt); err != nil {
+		return err
+	}
+	return nil
+}
+
+// RecordHistoricalObservation records what a provenance-scoped historical
+// detection would have done.  It is explicitly an observation: it never
+// creates an active lease or touches the firewall.  The import/detection key
+// makes repeated publication of the same immutable result idempotent.
+func (store *Store) RecordHistoricalObservation(ctx context.Context, importID string, detectionID int64, ip netip.Addr, ruleID string, startedAt, expiresAt time.Time) (bool, error) {
+	if importID == "" || detectionID < 1 || !ip.IsValid() || ruleID == "" || !expiresAt.After(startedAt) {
+		return false, fmt.Errorf("invalid historical observation record")
+	}
+	result, err := store.db.ExecContext(ctx, `INSERT INTO block_history(ip,rule_id,action,started_at_unix_ms,expires_at_unix_ms,history_import_id,history_detection_id)
+		VALUES(?,?, 'dry_run', ?,?,?,?) ON CONFLICT(history_import_id,history_detection_id) WHERE history_import_id IS NOT NULL DO NOTHING`,
+		ip.Unmap().String(), ruleID, startedAt.UnixMilli(), expiresAt.UnixMilli(), importID, detectionID)
+	if err != nil {
+		return false, fmt.Errorf("record historical observation for %s: %w", ip, err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return changed > 0, nil
+}
+
+// DeleteHistoricalObservations removes only projections for a rewritten
+// historical rule interval.  Live observations and real blocks are untouched.
+func (store *Store) DeleteHistoricalObservations(ctx context.Context, importID, ruleID string, from, to time.Time) error {
+	if importID == "" || ruleID == "" || !from.Before(to) {
+		return fmt.Errorf("invalid historical observation deletion")
+	}
+	if _, err := store.db.ExecContext(ctx, `DELETE FROM block_history WHERE history_import_id=? AND rule_id=? AND started_at_unix_ms>=? AND started_at_unix_ms<?`, importID, ruleID, from.UnixMilli(), to.UnixMilli()); err != nil {
+		return fmt.Errorf("delete historical observations: %w", err)
+	}
+	return nil
+}
+
+// BackfillBlockHistoryActions upgrades early generic "block" audit rows once
+// the daemon knows each rule's effective configured action.
+func (store *Store) BackfillBlockHistoryActions(ctx context.Context, actions map[string]string) error {
+	if len(actions) == 0 {
+		return nil
+	}
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin block action backfill: %w", err)
+	}
+	defer tx.Rollback()
+	for ruleID, action := range actions {
+		if ruleID == "" || action == "" {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE block_history SET action=? WHERE action='block' AND rule_id=?`, action, ruleID); err != nil {
+			return fmt.Errorf("backfill action for rule %s: %w", ruleID, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit block action backfill: %w", err)
+	}
+	return nil
+}
+
+type blockHistoryWriter interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func insertBlockHistory(ctx context.Context, db blockHistoryWriter, ip netip.Addr, ruleID, action string, startedAt, expiresAt time.Time) error {
+	if _, err := db.ExecContext(ctx, `INSERT INTO block_history(ip,rule_id,action,started_at_unix_ms,expires_at_unix_ms) VALUES(?,?,?,?,?)`, ip.Unmap().String(), ruleID, action, startedAt.UnixMilli(), expiresAt.UnixMilli()); err != nil {
+		return fmt.Errorf("record block history for %s: %w", ip, err)
 	}
 	return nil
 }
@@ -658,6 +832,9 @@ func (store *Store) ReconcileFirewallBlocks(ctx context.Context, now time.Time, 
 			if _, err = tx.ExecContext(ctx, `INSERT INTO active_blocks(ip,rule_id,started_at_unix_ms,expires_at_unix_ms,origin) VALUES(?, 'external-firewall', ?, ?, 'external')
 				ON CONFLICT(ip) DO UPDATE SET rule_id=excluded.rule_id, started_at_unix_ms=excluded.started_at_unix_ms, expires_at_unix_ms=excluded.expires_at_unix_ms, origin=excluded.origin`, ip.String(), now.UnixMilli(), block.ExpiresAt.UnixMilli()); err != nil {
 				return 0, 0, fmt.Errorf("import firewall block %s: %w", ip, err)
+			}
+			if err = insertBlockHistory(ctx, tx, ip, "external-firewall", "external", now, block.ExpiresAt); err != nil {
+				return 0, 0, err
 			}
 			imported++
 			continue

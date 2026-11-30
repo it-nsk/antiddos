@@ -46,6 +46,7 @@ type DashboardDetection struct {
 type DashboardBlock struct {
 	IP        string `json:"ip"`
 	Rule      string `json:"rule"`
+	Action    string `json:"action"`
 	StartedAt int64  `json:"started_at"`
 	ExpiresAt int64  `json:"expires_at"`
 	Origin    string `json:"origin"`
@@ -294,12 +295,34 @@ func (r *Reader) Dashboard(ctx context.Context, from, to time.Time, before int64
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM active_blocks WHERE expires_at_unix_ms>?`, d.UpdatedAt*1000).Scan(&d.BlockCount); err != nil {
 		return d, err
 	}
-	blocks, err := queryActiveBlocks(ctx, tx, time.Unix(d.UpdatedAt, 0), 1000)
+	blocks, err := queryBlockHistory(ctx, tx, 1000)
 	if err != nil {
 		return d, err
 	}
 	for _, b := range blocks {
-		d.Blocks = append(d.Blocks, DashboardBlock{b.IP.String(), b.RuleID, b.StartedAt.Unix(), b.ExpiresAt.Unix(), b.Origin})
+		d.Blocks = append(d.Blocks, DashboardBlock{b.IP.String(), b.RuleID, b.Action, b.StartedAt.Unix(), b.ExpiresAt.Unix(), b.Origin})
+	}
+	// Keep dashboards from older writers complete during a rolling upgrade:
+	// a lease that predates the journal is still visible even when it was added
+	// after this process opened its database connection.
+	active, err := queryActiveBlocks(ctx, tx, time.Unix(d.UpdatedAt, 0), 1000)
+	if err != nil {
+		return d, err
+	}
+	known := make(map[string]bool, len(blocks))
+	for _, b := range blocks {
+		known[fmt.Sprintf("%s\x00%s\x00%d", b.IP, b.RuleID, b.StartedAt.UnixMilli())] = true
+	}
+	for _, b := range active {
+		key := fmt.Sprintf("%s\x00%s\x00%d", b.IP, b.RuleID, b.StartedAt.UnixMilli())
+		if known[key] {
+			continue
+		}
+		action := "block"
+		if b.Origin == "external" {
+			action = "external"
+		}
+		d.Blocks = append(d.Blocks, DashboardBlock{b.IP.String(), b.RuleID, action, b.StartedAt.Unix(), b.ExpiresAt.Unix(), b.Origin})
 	}
 	return d, tx.Commit()
 }

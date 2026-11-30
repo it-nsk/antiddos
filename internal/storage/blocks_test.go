@@ -115,3 +115,35 @@ func TestRecordBlockMarksFirewallImportAsDetected(t *testing.T) {
 		t.Fatalf("blocks = %+v, want detected record", blocks)
 	}
 }
+
+func TestBlockHistorySurvivesExpiryAndSeparatesObservation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	if err := store.RecordObservedBlock(ctx, netip.MustParseAddr("192.0.2.20"), "observe", now, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordBlock(ctx, netip.MustParseAddr("192.0.2.21"), "firewall", now, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PruneExpiredBlocks(ctx, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	dashboard, err := reader.Dashboard(ctx, now.Add(-time.Hour), now.Add(time.Hour), 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dashboard.Blocks) != 2 || dashboard.Blocks[0].Action != "block" || dashboard.Blocks[1].Action != "dry_run" {
+		t.Fatalf("history = %+v", dashboard.Blocks)
+	}
+}

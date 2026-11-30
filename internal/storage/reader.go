@@ -68,6 +68,16 @@ type BlockRow struct {
 	Origin    string
 }
 
+// BlockHistoryRow is an immutable record of a real or proposed block.
+type BlockHistoryRow struct {
+	IP        netip.Addr
+	RuleID    string
+	Action    string
+	StartedAt time.Time
+	ExpiresAt time.Time
+	Origin    string
+}
+
 func (r *Reader) ActiveBlocks(ctx context.Context, now time.Time, limit int) ([]BlockRow, error) {
 	if limit < 1 || limit > 1000 {
 		return nil, fmt.Errorf("limit must be between 1 and 1000")
@@ -109,6 +119,37 @@ func queryActiveBlocks(ctx context.Context, db rowsQuerier, now time.Time, limit
 		row.IP = address
 		row.StartedAt = time.UnixMilli(startedAt)
 		row.ExpiresAt = time.UnixMilli(expiresAt)
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
+func queryBlockHistory(ctx context.Context, db rowsQuerier, limit int) ([]BlockHistoryRow, error) {
+	rows, err := db.QueryContext(ctx, `SELECT ip,rule_id,action,started_at_unix_ms,expires_at_unix_ms
+		FROM block_history ORDER BY started_at_unix_ms DESC,id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]BlockHistoryRow, 0)
+	for rows.Next() {
+		var row BlockHistoryRow
+		var ip string
+		var startedAt, expiresAt int64
+		if err := rows.Scan(&ip, &row.RuleID, &row.Action, &startedAt, &expiresAt); err != nil {
+			return nil, err
+		}
+		address, err := netip.ParseAddr(ip)
+		if err != nil {
+			return nil, fmt.Errorf("read invalid stored history IP %q: %w", ip, err)
+		}
+		row.IP = address.Unmap()
+		row.StartedAt, row.ExpiresAt = time.UnixMilli(startedAt), time.UnixMilli(expiresAt)
+		if row.Action == "external" {
+			row.Origin = "external"
+		} else {
+			row.Origin = "detected"
+		}
 		result = append(result, row)
 	}
 	return result, rows.Err()

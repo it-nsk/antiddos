@@ -75,6 +75,13 @@ func TestHistoryRunUsesConfiguredRulesAndRecordsBackdatedDetections(t *testing.T
 	if blocks != 0 || imports != 1 {
 		t.Fatalf("blocks=%d imports=%d", blocks, imports)
 	}
+	var observations int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM block_history WHERE action='dry_run' AND history_import_id IS NOT NULL`).Scan(&observations); err != nil {
+		t.Fatal(err)
+	}
+	if observations != 1 {
+		t.Fatalf("historical observations=%d", observations)
+	}
 	output.Reset()
 	if err := executeCommand(context.Background(), []string{
 		"history", "run", "--config", configFile,
@@ -92,6 +99,12 @@ func TestHistoryRunUsesConfiguredRulesAndRecordsBackdatedDetections(t *testing.T
 	}
 	if detections != 1 {
 		t.Fatalf("detections after rerun = %d", detections)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM block_history WHERE action='dry_run' AND history_import_id IS NOT NULL`).Scan(&observations); err != nil {
+		t.Fatal(err)
+	}
+	if observations != 1 {
+		t.Fatalf("historical observations after rerun=%d", observations)
 	}
 	leftovers, err := filepath.Glob(filepath.Join(root, ".antiddos-history-result-*"))
 	if err != nil || len(leftovers) != 0 {

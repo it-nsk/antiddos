@@ -33,6 +33,7 @@ type Manager struct {
 	ruleDurations  map[string]time.Duration
 	permanentRules map[string]bool
 	repeatRules    map[string]RepeatRule
+	ruleActions    map[string]string
 }
 
 type RepeatRule struct {
@@ -57,6 +58,13 @@ func (manager *Manager) SetRepeatRules(rules map[string]RepeatRule) {
 	manager.repeatRules = maps.Clone(rules)
 }
 
+// SetRuleActions records the effective configured action for audit history.
+func (manager *Manager) SetRuleActions(actions map[string]string) {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	manager.ruleActions = maps.Clone(actions)
+}
+
 type ReconcileResult struct{ Imported, Removed, Active int }
 
 func (manager *Manager) ManualBlock(ctx context.Context, ip netip.Addr, ruleID string, expiresAt time.Time) action.Result {
@@ -74,7 +82,7 @@ func (manager *Manager) ManualBlock(ctx context.Context, ip netip.Addr, ruleID s
 		return result
 	}
 	if result.Status == action.StatusApplied {
-		if err := manager.store.RecordBlock(ctx, ip, ruleID, time.Now(), expiresAt); err != nil {
+		if err := manager.store.RecordBlockWithAction(ctx, ip, ruleID, "manual", time.Now(), expiresAt); err != nil {
 			return action.Result{Status: action.StatusFailed, IP: ip, ExpiresAt: expiresAt, Err: fmt.Errorf("persist manual block: %w", err)}
 		}
 	}
@@ -379,7 +387,11 @@ func (manager *Manager) Process(ctx context.Context, detection engine.Detection,
 		manager.rememberActive(blockpolicy.ActiveBlock{IP: decision.IP, ExpiresAt: decision.ExpiresAt})
 	}
 	if result.Status == action.StatusApplied {
-		if err := manager.store.RecordBlock(ctx, decision.IP, decision.RuleID, now, decision.ExpiresAt); err != nil {
+		actionName := manager.ruleActions[decision.RuleID]
+		if actionName == "" {
+			actionName = "block"
+		}
+		if err := manager.store.RecordBlockWithAction(ctx, decision.IP, decision.RuleID, actionName, now, decision.ExpiresAt); err != nil {
 			return result, fmt.Errorf("persist active block: %w", err)
 		}
 		if strike > 0 {
@@ -389,6 +401,35 @@ func (manager *Manager) Process(ctx context.Context, detection engine.Detection,
 		}
 	}
 	return result, nil
+}
+
+// Observe records a policy-eligible threshold crossing without touching the
+// firewall.  It gives dry-run rules the same auditable lifecycle as real
+// blocks while keeping the two actions unambiguously separate.
+func (manager *Manager) Observe(ctx context.Context, detection engine.Detection, now time.Time) (action.Result, error) {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	if detection.GroupField == engine.GroupByIP && manager.whitelist != nil {
+		if ip, err := netip.ParseAddr(detection.GroupValue); err == nil && manager.whitelist(ip.Unmap(), detection.RuleID) {
+			return action.Result{Status: action.StatusSkipped, IP: ip.Unmap(), Reason: "address is whitelisted"}, nil
+		}
+	}
+	decision, err := manager.policy.Evaluate(detection, now, nil)
+	if err != nil {
+		return action.Result{Status: action.StatusFailed, Err: err}, err
+	}
+	if decision.Outcome == blockpolicy.OutcomeSkip {
+		return action.Result{Status: action.StatusSkipped, Reason: string(decision.Reason)}, nil
+	}
+	if manager.permanentRules[detection.RuleID] {
+		decision.ExpiresAt = time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC)
+	} else if duration, ok := manager.ruleDurations[detection.RuleID]; ok {
+		decision.ExpiresAt = now.Add(duration)
+	}
+	if err := manager.store.RecordObservedBlock(ctx, decision.IP, decision.RuleID, now, decision.ExpiresAt); err != nil {
+		return action.Result{Status: action.StatusFailed, IP: decision.IP, ExpiresAt: decision.ExpiresAt, Err: err}, err
+	}
+	return action.Result{Status: action.StatusWouldApply, IP: decision.IP, ExpiresAt: decision.ExpiresAt, Reason: "observation; firewall unchanged"}, nil
 }
 
 // Cleanup removes expired in-memory entries and their persisted leases. nftables

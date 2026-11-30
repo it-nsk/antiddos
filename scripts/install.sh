@@ -526,6 +526,9 @@ else
     chmod 0640 "$config_path"
     echo "      Preserved existing ${config_path}"
 fi
+if [[ ! -s "$config_path" ]]; then
+    fail "${config_path} is empty; refusing to start with a broken preserved configuration. Restore it from a backup, then rerun the installer"
+fi
 install -o root -g root -m 0644 "${build_dir}/config.security.example.json" "${config_dir}/config.security.example.json"
 
 save_registration_profile
@@ -593,6 +596,13 @@ if ((install_web)); then
     chmod 0750 "$config_dir"
     chown "$service_user":"$service_group" "$config_path"
     chmod 0600 "$config_path"
+	# Config edits are performed by the daemon via its restricted Unix socket.
+	# Verify the daemon can create its atomic replacement before claiming that
+	# the web UI is usable; a preserved directory can otherwise retain an old
+	# root-owned mode and make every UI save fail at runtime.
+	if ! runuser -u "$service_user" -- sh -c 'probe="$1/.antiddos-write-probe.$$"; (umask 077; : > "$probe") && rm -f -- "$probe"' sh "$config_dir"; then
+		fail "${service_user} cannot atomically replace ${config_path}; check ownership and mode of ${config_dir}"
+	fi
     echo "      Web enabled: rule and whitelist edits are isolated behind the daemon API"
 fi
 

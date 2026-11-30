@@ -30,6 +30,8 @@ jobs:
           cache-dependency-path: web/package-lock.json
 
       - name: Build web interface
+        env:
+          ANTIDDOS_VERSION: ${{ github.ref_name }}
         run: npm ci --prefix web && npm run build --prefix web
 
       - name: Verify source
