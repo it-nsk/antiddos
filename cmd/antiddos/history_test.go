@@ -167,7 +167,7 @@ func TestHistoryRunRequiresTwoExplicitArchiveEnforcementFlags(t *testing.T) {
 	}
 }
 
-func TestHistoryRunAppliesOneBlockForHundredArchiveEventsFromOneIP(t *testing.T) {
+func TestHistoryRunDoesNotApplyExpiredArchiveBlock(t *testing.T) {
 	root := t.TempDir()
 	logs := filepath.Join(root, "archives")
 	if err := os.Mkdir(logs, 0o700); err != nil {
@@ -199,11 +199,8 @@ func TestHistoryRunAppliesOneBlockForHundredArchiveEventsFromOneIP(t *testing.T)
 	if err != nil {
 		t.Fatalf("history run: %v\\n%s", err, output.String())
 	}
-	if fake.applied != 1 || fake.request.IP != netip.MustParseAddr("198.51.100.77") || fake.request.RuleID != "archive-flood" {
-		t.Fatalf("firewall requests = %d, request = %#v", fake.applied, fake.request)
-	}
-	if remaining := time.Until(fake.request.ExpiresAt); remaining < 719*time.Hour || remaining > 721*time.Hour {
-		t.Fatalf("block duration remaining = %s, want about 720h", remaining)
+	if fake.applied != 0 {
+		t.Fatalf("expired archive record applied %d firewall requests", fake.applied)
 	}
 	db, err := sql.Open("sqlite3", liveDB)
 	if err != nil {
@@ -214,8 +211,60 @@ func TestHistoryRunAppliesOneBlockForHundredArchiveEventsFromOneIP(t *testing.T)
 	if err := db.QueryRow(`SELECT COUNT(*) FROM active_blocks WHERE ip = '198.51.100.77' AND rule_id = 'archive-flood'`).Scan(&blocks); err != nil {
 		t.Fatal(err)
 	}
-	if blocks != 1 || !strings.Contains(output.String(), "Historical enforcement applied: 1 new firewall blocks") {
+	if blocks != 0 || !strings.Contains(output.String(), "Historical enforcement applied: 0 new firewall blocks") {
 		t.Fatalf("blocks=%d output=%s", blocks, output.String())
+	}
+	output.Reset()
+	if err := executeCommand(context.Background(), []string{
+		"history", "run", "--config", configFile, "--source", "web", "--directory", logs,
+		"--name-regex", `^access\.log$`, "--work-directory", root, "--sort-memory-bytes", "256", "--max-sort-bytes", "1048576",
+		"--apply-blocks", "--confirm-archive-blocks",
+	}, slog.Default(), &output); err != nil {
+		t.Fatalf("history rerun: %v\n%s", err, output.String())
+	}
+	if fake.applied != 0 || !strings.Contains(output.String(), "Historical enforcement applied: 0 new firewall blocks") {
+		t.Fatalf("expired archive rerun applied=%d output=%s", fake.applied, output.String())
+	}
+}
+
+func TestHistoryRunAppliesOnlyRemainingArchiveBlockDuration(t *testing.T) {
+	root := t.TempDir()
+	logs := filepath.Join(root, "archives")
+	if err := os.Mkdir(logs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	eventTime := time.Now().UTC().Add(-7 * time.Minute).Truncate(time.Second)
+	var contents strings.Builder
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&contents, "198.51.100.78 - - [%s] \"GET /attack HTTP/1.1\" 404 12 \"-\" \"archive-test\"\n", eventTime.Format("02/Jan/2006:15:04:05 -0700"))
+	}
+	if err := os.WriteFile(filepath.Join(logs, "access.log"), []byte(contents.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	liveDB := filepath.Join(root, "antiddos.sqlite")
+	configFile := filepath.Join(root, "config.json")
+	document := `{"log_sources":{"web":{"path":"/unused/access.log","format":"nginx_combined"}},"database_path":"` + liveDB + `","block_mode":"dry_run","block_duration":"5m","engine":{"rules":[{"id":"archive-flood","action":"nftables","block_duration":"10m","log_source":"web","path_regex":"^/attack$","statuses":[404],"window":"2m","threshold":100,"group_by":"ip"}]}}`
+	if err := os.WriteFile(configFile, []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fake := &historyTestAction{}
+	originalActions := historicalFirewallActions
+	historicalFirewallActions = func(config.Config) (action.Action, action.Action) { return fake, fake }
+	t.Cleanup(func() { historicalFirewallActions = originalActions })
+	var output bytes.Buffer
+	if err := executeCommand(context.Background(), []string{
+		"history", "run", "--config", configFile, "--source", "web", "--directory", logs,
+		"--name-regex", `^access\.log$`, "--work-directory", root, "--sort-memory-bytes", "256", "--max-sort-bytes", "1048576",
+		"--apply-blocks", "--confirm-archive-blocks",
+	}, slog.Default(), &output); err != nil {
+		t.Fatalf("history run: %v\n%s", err, output.String())
+	}
+	if fake.applied != 1 || fake.request.IP != netip.MustParseAddr("198.51.100.78") || fake.request.RuleID != "archive-flood" {
+		t.Fatalf("firewall requests = %d, request = %#v", fake.applied, fake.request)
+	}
+	remaining := time.Until(fake.request.ExpiresAt)
+	if remaining < 2*time.Minute+30*time.Second || remaining > 3*time.Minute {
+		t.Fatalf("remaining duration = %s, want about 3m", remaining)
 	}
 }
 

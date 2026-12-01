@@ -262,7 +262,7 @@ func historyRunCommand(ctx context.Context, args []string, out io.Writer) error 
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Historical enforcement applied: %d new firewall blocks; durations start now.\n", count)
+		fmt.Fprintf(out, "Historical enforcement applied: %d new firewall blocks; each uses its remaining event-time duration.\n", count)
 	} else {
 		count, err := recordHistoricalObservations(ctx, cfg, result.ImportID)
 		if err != nil {
@@ -356,9 +356,16 @@ func applyHistoricalBlocks(ctx context.Context, cfg config.Config, importID, det
 		if rule.BlockDuration != 0 {
 			duration = rule.BlockDuration
 		}
-		expires := now.Add(duration)
+		// Historical enforcement must not turn an old archive record into a
+		// fresh ban. The original lease is anchored to the event timestamp, so
+		// only its remaining duration can reach the firewall.
+		expires := detection.EventTime.Add(duration)
 		if rule.BlockPermanent {
 			expires = time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC)
+		}
+		// Both firewall backends require at least one full second of lease time.
+		if !expires.After(now.Add(time.Second)) {
+			continue
 		}
 		result := backend.Apply(ctx, action.BlockRequest{IP: ip, RuleID: rule.ID, ExpiresAt: expires})
 		if result.Status == action.StatusApplied {
