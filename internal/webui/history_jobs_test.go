@@ -195,3 +195,23 @@ func TestManagedHistoryImportAndRuleComparison(t *testing.T) {
 		t.Fatalf("live database touched: %v", err)
 	}
 }
+
+func TestHistoryRewriteStatusExplainsMissingArchive(t *testing.T) {
+	root := t.TempDir()
+	configPath := filepath.Join(root, "config.json")
+	document := `{"log_sources":{"web":"` + filepath.Join(root, "live.log") + `"},"database_path":"` + filepath.Join(root, "live.sqlite") + `","engine":{"rules":[{"id":"login","log_source":"web","path_regex":"^/login$","window":"10s","threshold":2,"group_by":"ip"}]}}`
+	if err := os.WriteFile(configPath, []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := newHistoryJobs(configPath, filepath.Join(root, "results"), []string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := m.rewriteStatus()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.Configured || status.Rules["login"].Ready || !strings.Contains(status.Rules["login"].Reason, "нет завершённого") {
+		t.Fatalf("missing archive status = %#v", status)
+	}
+}

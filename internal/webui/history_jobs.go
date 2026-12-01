@@ -83,6 +83,19 @@ type HistoryPreview struct {
 	OutputAvailableBytes int64                `json:"output_available_bytes"`
 }
 
+// HistoryRewriteStatus tells the UI whether a rule can be recalculated from
+// the most recent completed managed archive for its source.
+type HistoryRewriteStatus struct {
+	Configured bool                                `json:"configured"`
+	Reason     string                              `json:"reason,omitempty"`
+	Rules      map[string]HistoryRuleRewriteStatus `json:"rules"`
+}
+
+type HistoryRuleRewriteStatus struct {
+	Ready  bool   `json:"ready"`
+	Reason string `json:"reason,omitempty"`
+}
+
 type historyJobs struct {
 	configPath, outputDir, workDir string
 	roots                          []string
@@ -227,6 +240,30 @@ func (m *historyJobs) list() []HistoryJob {
 		result = append(result, *job)
 	}
 	return result
+}
+
+func (m *historyJobs) rewriteStatus() (HistoryRewriteStatus, error) {
+	cfg, err := config.Load(m.configPath)
+	if err != nil {
+		return HistoryRewriteStatus{}, err
+	}
+	jobs := m.list()
+	status := HistoryRewriteStatus{Configured: true, Rules: make(map[string]HistoryRuleRewriteStatus, len(cfg.Engine.Rules))}
+	for _, rule := range cfg.Engine.Rules {
+		ready := false
+		for _, job := range jobs {
+			if job.State == "published" && job.Result != nil && job.Request.SourceID == rule.LogSource && job.Request.ComparisonRule == "" {
+				ready = true
+				break
+			}
+		}
+		if ready {
+			status.Rules[rule.ID] = HistoryRuleRewriteStatus{Ready: true}
+			continue
+		}
+		status.Rules[rule.ID] = HistoryRuleRewriteStatus{Reason: fmt.Sprintf("Для источника %q нет завершённого архивного анализа.", rule.LogSource)}
+	}
+	return status, nil
 }
 func (m *historyJobs) get(id string) (HistoryJob, bool) {
 	m.mu.RLock()

@@ -8,7 +8,7 @@ async function loadPanel() {
   const palette = ['#d78c34','#10828f','#9370b5','#4385f5'];
   const rules = names.map((name,index)=>({name,color:palette[index%palette.length]}));
   const sources = configState.config.sources.map(s=>s.id);
-  const renderBlocks = initBlocks(blocks, configState.config.manual_action);
+  const renderBlocks = initBlocks(blocks, configState.config.manual_action, () => configState.config);
   const range = initIncidents({snapshot:Date.now(),rules,frames},incidents);
   initLogs({sources,frames:logFrames},records,range);
   let sequence = 0, controllerBusy = false;

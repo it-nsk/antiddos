@@ -131,6 +131,7 @@ func New(o Options, auth *webauth.Store, backend Backend, logger *slog.Logger) (
 	mux.HandleFunc("PUT /api/config/rules", s.protected(true, s.saveConfig))
 	mux.HandleFunc("GET /api/users", s.protected(true, s.users))
 	mux.HandleFunc("GET /api/history/jobs", s.protected(true, s.historyList))
+	mux.HandleFunc("GET /api/history/rewrite-status", s.protected(true, s.historyRewriteStatus))
 	mux.HandleFunc("GET /api/history/results", s.protected(true, s.historyResults))
 	mux.HandleFunc("POST /api/history/results/{name}/publish", s.protected(true, s.historyPublishResult))
 	mux.HandleFunc("GET /api/history/results/{name}/detections", s.protected(true, s.historyResultDetections))
@@ -238,6 +239,19 @@ func (s *Server) historyList(w http.ResponseWriter, _ *http.Request, _ webauth.S
 		return
 	}
 	writeJSON(w, http.StatusOK, s.history.list())
+}
+
+func (s *Server) historyRewriteStatus(w http.ResponseWriter, r *http.Request, _ webauth.Session) {
+	if s.history == nil {
+		writeJSON(w, http.StatusOK, HistoryRewriteStatus{Reason: "Исторический анализ не настроен администратором.", Rules: map[string]HistoryRuleRewriteStatus{}})
+		return
+	}
+	status, err := s.history.rewriteStatus()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
 }
 func (s *Server) historyResults(w http.ResponseWriter, r *http.Request, _ webauth.Session) {
 	if s.history == nil {

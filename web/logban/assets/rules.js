@@ -26,6 +26,22 @@ function initRules(samples, sourceList) {
   let original = null;
   let returnFocus;
   let editable = document.body.dataset.page !== 'panel';
+  let historyStatus = {configured: false, reason: 'Исторический анализ проверяется…', rules: {}};
+
+  async function loadHistoryStatus() {
+    try {
+      historyStatus = await requestAPI('history/rewrite-status');
+    } catch (error) {
+      historyStatus = {configured: false, reason: 'Не удалось проверить доступность архивного пересчёта: ' + error.message, rules: {}};
+    }
+    if (!historyStatus.configured) {
+      get('status').textContent = 'Пересчёт по архиву недоступен: ' + historyStatus.reason;
+    } else if (rules.length && !Object.values(historyStatus.rules || {}).some(status => status.ready)) {
+      const reasons = [...new Set(Object.values(historyStatus.rules).map(status => status.reason).filter(Boolean))];
+      get('status').textContent = 'Пересчёт по архиву недоступен: ' + reasons.join(' ');
+    }
+    render();
+  }
 
   function readRules() {
     const data = uiRules();
@@ -99,8 +115,15 @@ function initRules(samples, sourceList) {
         cell.className = 'text-end text-nowrap';
         const edit = iconButton('pencil', 'Редактировать ' + rule.id, 'btn-outline-secondary');
         edit.addEventListener('click', () => open(rule));
-        const history = iconButton('clock-history', 'Пересчитать правило по последнему архиву логов. Требуется подключение к LogBan.', 'btn-outline-secondary');
-        history.disabled = true;
+        const availability = historyStatus.rules?.[rule.id] || {ready: false, reason: historyStatus.configured ? 'Для этого правила нет завершённого архивного анализа.' : historyStatus.reason};
+        const history = iconButton('clock-history', availability.ready ? 'Пересчитать правило по последнему архиву логов.' : availability.reason, 'btn-outline-secondary');
+        history.disabled = !availability.ready;
+        history.addEventListener('click', async () => {
+          try {
+            await requestAPI('history/rules/' + encodeURIComponent(rule.id) + '/rewrite', 'POST', {});
+            get('status').textContent = 'Пересчёт правила «' + rule.id + '» запущен. Результат появится в историческом анализе.';
+          } catch (error) { get('status').textContent = error.message; }
+        });
         const remove = iconButton('trash', 'Удалить ' + rule.id, 'btn-outline-danger');
         remove.addEventListener('click', () => {
           if (window.confirm('Удалить правило «' + rule.id + '»?')) commit(rule, null);
@@ -358,4 +381,5 @@ function initRules(samples, sourceList) {
   updateActionOptions();
   document.addEventListener('logban-config', refresh);
   refresh();
+  loadHistoryStatus();
 }

@@ -65,6 +65,22 @@ function createTimeRange(prefix, snapshot, duration, onChange) {
   let applied = [snapshot - duration, snapshot];
   let zoomBase = null;
   let following = true, draftFollowing = true;
+  const sessionKey = 'logban-time-range-v1:' + prefix;
+  function persist() {
+    sessionStorage.setItem(sessionKey, JSON.stringify({start: applied[0], finish: applied[1], following}));
+  }
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(sessionKey));
+    if (Number.isFinite(saved?.start) && Number.isFinite(saved?.finish) && saved.finish > saved.start) {
+      if (saved.following) {
+        applied = [snapshot - (saved.finish - saved.start), snapshot];
+      } else if (saved.finish <= snapshot) {
+        applied = [saved.start, saved.finish];
+        following = false;
+        draftFollowing = false;
+      }
+    }
+  } catch { sessionStorage.removeItem(sessionKey); }
   function caption() {
     const [a, b] = applied.map(iso);
     get('range-label').textContent = a.slice(5) + ' – ' + (a.slice(0,10) === b.slice(0,10) ? b.slice(11) : b.slice(5)) + ' ' + zoneCaption();
@@ -149,6 +165,7 @@ function createTimeRange(prefix, snapshot, duration, onChange) {
     applied = [value(from), value(to)];
     zoomBase = null;
     following = draftFollowing;
+    persist();
     caption();
     bootstrap.Dropdown.getInstance(toggle).hide();
     toggle.focus();
@@ -167,6 +184,7 @@ function createTimeRange(prefix, snapshot, duration, onChange) {
       if (!zoomBase) zoomBase = applied.slice();
       applied = [start, finish];
       following = false;
+      persist();
       caption();
       onChange();
     },
@@ -175,6 +193,7 @@ function createTimeRange(prefix, snapshot, duration, onChange) {
       applied = zoomBase;
       zoomBase = null;
       following = false;
+      persist();
       caption();
       onChange();
     },
@@ -186,6 +205,7 @@ function createTimeRange(prefix, snapshot, duration, onChange) {
       if (!following || form.classList.contains('show')) return false;
       if (currentTime === undefined) snapshot += delta;
       applied = [snapshot - (applied[1] - applied[0]), snapshot];
+      persist();
       caption();
       return true;
     }

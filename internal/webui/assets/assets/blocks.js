@@ -1,4 +1,4 @@
-function initBlocks(items, manualAction) {
+function initBlocks(items, manualAction, currentConfig) {
   const list = document.getElementById('block-list');
   const search = document.getElementById('block-search');
   const status = document.getElementById('block-status');
@@ -11,6 +11,38 @@ function initBlocks(items, manualAction) {
   const formError = document.getElementById('block-form-error');
   const ipError = document.getElementById('block-ip-error');
   const pager = createTablePager(name => document.getElementById('block-' + name), render);
+  function parseAddress(text) {
+    if (!text.includes(':')) {
+      const octets = text.split('.');
+      if (octets.length !== 4 || !octets.every(value => /^(0|[1-9]\d{0,2})$/.test(value) && Number(value) <= 255)) return null;
+      return {bits:32,value:octets.reduce((value,octet) => value * 256n + BigInt(octet),0n)};
+    }
+    const halves = text.toLowerCase().split('::');
+    if (halves.length > 2) return null;
+    const before = halves[0] ? halves[0].split(':') : [];
+    const after = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+    if (before.length + after.length > 8) return null;
+    const groups = halves.length === 2 ? before.concat(Array(8 - before.length - after.length).fill('0'),after) : before;
+    if (groups.length !== 8 || !groups.every(value => /^[0-9a-f]{1,4}$/.test(value))) return null;
+    return {bits:128,value:groups.reduce((value,group) => (value << 16n) + BigInt('0x' + group),0n)};
+  }
+  function containsAddress(entry, text) {
+    const [network,prefixText,...extra] = entry.split('/');
+    if (extra.length) return false;
+    const address = parseAddress(text), base = parseAddress(network);
+    if (!address || !base || address.bits !== base.bits) return false;
+    const prefix = prefixText === undefined ? address.bits : Number(prefixText);
+    if (!Number.isInteger(prefix) || prefix < 0 || prefix > address.bits) return false;
+    if (prefix === 0) return true;
+    const shift = BigInt(address.bits - prefix);
+    return (address.value >> shift) === (base.value >> shift);
+  }
+  function isWhitelisted(item) {
+    const config = currentConfig();
+    const rule = (config?.rules || []).find(candidate => candidate.id === item.rule);
+    const entries = [...(config?.ignore_ips || []), ...(rule?.ignore_ips || [])];
+    return entries.some(entry => typeof entry === 'string' && containsAddress(entry, item.ip));
+  }
   function validIP(text) {
     const ipv6 = text.includes(':');
     if (!ipv6) { const octets=text.split('.'); return octets.length===4 && octets.every(n=>/^(0|[1-9]\d{0,2})$/.test(n)&&Number(n)<=255); }
@@ -53,6 +85,7 @@ function initBlocks(items, manualAction) {
   async function unblock(ip) {
     try {
       await requestAPI('blocks/unblock', 'POST', {ip});
+      for (const item of items) if (item.ip === ip) item.active = false;
       render();
     } catch(error) { showBackendStatus(error.message); }
   }
@@ -88,7 +121,7 @@ function initBlocks(items, manualAction) {
       const row = list.insertRow();
       const actionNames = {dry_run:'Наблюдение', nftables:'Блокировка nftables', iptables:'Блокировка iptables', soft_block:'Проверка CAPTCHA', custom:'Своё действие', manual:'Ручная блокировка', external:'Внешний firewall', observe:'Наблюдение', block:'Блокировка (исторический тип не определён)'};
       const action = actionNames[item.action] || item.action;
-      const state = item.active ? 'Активно' : (item.expires_at > now ? 'Снята' : 'Истекло');
+      const state = item.active ? 'Активно' : (isWhitelisted(item) ? 'Whitelist' : (item.expires_at <= now ? 'Истекло' : 'Снята'));
       for(const value of [item.ip,item.rule || 'Внешняя блокировка',action,time(item.started_at)])
         row.insertCell().textContent=value;
       row.insertCell().textContent = time(item.expires_at);
