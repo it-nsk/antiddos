@@ -50,6 +50,7 @@ type DashboardBlock struct {
 	StartedAt int64  `json:"started_at"`
 	ExpiresAt int64  `json:"expires_at"`
 	Origin    string `json:"origin"`
+	Active    bool   `json:"active"`
 }
 type RuleDetectionPoint struct {
 	Rule     string `json:"rule"`
@@ -299,9 +300,6 @@ func (r *Reader) Dashboard(ctx context.Context, from, to time.Time, before int64
 	if err != nil {
 		return d, err
 	}
-	for _, b := range blocks {
-		d.Blocks = append(d.Blocks, DashboardBlock{b.IP.String(), b.RuleID, b.Action, b.StartedAt.Unix(), b.ExpiresAt.Unix(), b.Origin})
-	}
 	// Keep dashboards from older writers complete during a rolling upgrade:
 	// a lease that predates the journal is still visible even when it was added
 	// after this process opened its database connection.
@@ -309,20 +307,27 @@ func (r *Reader) Dashboard(ctx context.Context, from, to time.Time, before int64
 	if err != nil {
 		return d, err
 	}
-	known := make(map[string]bool, len(blocks))
+	activeByHistoryKey := make(map[string]struct{}, len(active))
+	for _, b := range active {
+		activeByHistoryKey[fmt.Sprintf("%s\x00%s\x00%d", b.IP, b.RuleID, b.StartedAt.UnixMilli())] = struct{}{}
+	}
+	historyKeys := make(map[string]struct{}, len(blocks))
 	for _, b := range blocks {
-		known[fmt.Sprintf("%s\x00%s\x00%d", b.IP, b.RuleID, b.StartedAt.UnixMilli())] = true
+		key := fmt.Sprintf("%s\x00%s\x00%d", b.IP, b.RuleID, b.StartedAt.UnixMilli())
+		_, isActive := activeByHistoryKey[key]
+		historyKeys[key] = struct{}{}
+		d.Blocks = append(d.Blocks, DashboardBlock{b.IP.String(), b.RuleID, b.Action, b.StartedAt.Unix(), b.ExpiresAt.Unix(), b.Origin, isActive})
 	}
 	for _, b := range active {
 		key := fmt.Sprintf("%s\x00%s\x00%d", b.IP, b.RuleID, b.StartedAt.UnixMilli())
-		if known[key] {
+		if _, ok := historyKeys[key]; ok {
 			continue
 		}
 		action := "block"
 		if b.Origin == "external" {
 			action = "external"
 		}
-		d.Blocks = append(d.Blocks, DashboardBlock{b.IP.String(), b.RuleID, action, b.StartedAt.Unix(), b.ExpiresAt.Unix(), b.Origin})
+		d.Blocks = append(d.Blocks, DashboardBlock{b.IP.String(), b.RuleID, action, b.StartedAt.Unix(), b.ExpiresAt.Unix(), b.Origin, true})
 	}
 	return d, tx.Commit()
 }

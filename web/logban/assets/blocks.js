@@ -72,7 +72,7 @@ function initBlocks(items, manualAction) {
       const duration = parseDuration(durationSelect.value === 'custom' ? customDuration.value : durationSelect.value);
       const expiresAt = new Date(Date.now() + duration);
       await requestAPI('blocks', 'POST', {ip, rule_id: 'manual', expires_at: expiresAt.toISOString()});
-      items.unshift({ip, rule: 'manual', action: 'block', started_at: Math.floor(Date.now()/1000), expires_at: Math.floor(expiresAt.getTime()/1000), origin:'detected'});
+      items.unshift({ip, rule: 'manual', action: 'block', started_at: Math.floor(Date.now()/1000), expires_at: Math.floor(expiresAt.getTime()/1000), origin:'detected', active:true});
       ipInput.value = ''; pager.showRow(0); render();
     } catch(error) { formError.textContent = error.message; formError.hidden = false; }
     finally { submit.disabled = false; }
@@ -88,13 +88,13 @@ function initBlocks(items, manualAction) {
       const row = list.insertRow();
       const actionNames = {dry_run:'Наблюдение', nftables:'Блокировка nftables', iptables:'Блокировка iptables', soft_block:'Проверка CAPTCHA', custom:'Своё действие', manual:'Ручная блокировка', external:'Внешний firewall', observe:'Наблюдение', block:'Блокировка (исторический тип не определён)'};
       const action = actionNames[item.action] || item.action;
-      const state = item.expires_at > now ? 'Активно' : 'Истекло';
+      const state = item.active ? 'Активно' : (item.expires_at > now ? 'Снята' : 'Истекло');
       for(const value of [item.ip,item.rule || 'Внешняя блокировка',action,time(item.started_at)])
         row.insertCell().textContent=value;
       row.insertCell().textContent = time(item.expires_at);
       row.insertCell().textContent = state;
       const controls = row.insertCell();
-      if (!['dry_run', 'observe', 'soft_block'].includes(item.action) && item.expires_at > now) {
+      if (!['dry_run', 'observe', 'soft_block'].includes(item.action) && item.active) {
         const remove = document.createElement('button');
         remove.type = 'button'; remove.className = 'btn btn-danger btn-sm'; remove.textContent = '×';
         remove.title = 'Снять блокировку'; remove.setAttribute('aria-label', 'Снять блокировку ' + item.ip);

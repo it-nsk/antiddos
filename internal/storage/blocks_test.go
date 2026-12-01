@@ -143,7 +143,48 @@ func TestBlockHistorySurvivesExpiryAndSeparatesObservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(dashboard.Blocks) != 2 || dashboard.Blocks[0].Action != "block" || dashboard.Blocks[1].Action != "dry_run" {
+	if len(dashboard.Blocks) != 2 || dashboard.Blocks[0].Action != "block" || dashboard.Blocks[1].Action != "dry_run" || dashboard.Blocks[0].Active || dashboard.Blocks[1].Active {
 		t.Fatalf("history = %+v", dashboard.Blocks)
+	}
+}
+
+func TestDashboardMarksOnlyCurrentLeasesActive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	activeIP := netip.MustParseAddr("192.0.2.31")
+	releasedIP := netip.MustParseAddr("192.0.2.32")
+	if err := store.RecordBlock(ctx, activeIP, "firewall", now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordBlock(ctx, releasedIP, "firewall", now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteBlock(ctx, releasedIP); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	dashboard, err := reader.Dashboard(ctx, now.Add(-time.Hour), now.Add(time.Hour), 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dashboard.Blocks) != 2 {
+		t.Fatalf("blocks = %+v", dashboard.Blocks)
+	}
+	active := map[string]bool{}
+	for _, block := range dashboard.Blocks {
+		active[block.IP] = block.Active
+	}
+	if !active[activeIP.String()] || active[releasedIP.String()] {
+		t.Fatalf("active flags = %+v", active)
 	}
 }

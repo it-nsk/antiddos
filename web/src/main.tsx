@@ -2003,7 +2003,7 @@ function Blocks({ data, rules, admin, onReconcile, onUnblock }: { data: Dashboar
                   <td>{dt(b.started_at)}</td>
                   <td>{dt(b.expires_at)}</td>
                   <td>{Math.max(0, b.expires_at - data.updated_at)} с</td>
-                  {admin && <td><button type="button" className="block-remove" title={`Снять блокировку ${b.ip}`} aria-label={`Снять блокировку ${b.ip}`} onClick={() => onUnblock(b.ip)}>×</button></td>}
+                  {admin && <td>{b.active && <button type="button" className="block-remove" title={`Снять блокировку ${b.ip}`} aria-label={`Снять блокировку ${b.ip}`} onClick={() => onUnblock(b.ip)}>×</button>}</td>}
                 </tr>
               ))}
             </tbody>
