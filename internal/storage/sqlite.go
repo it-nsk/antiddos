@@ -265,6 +265,7 @@ func (store *Store) createSchema(ctx context.Context) error {
 		return err
 	}
 	for _, column := range []struct{ name, definition string }{
+		{"detection_id", `INTEGER`},
 		{"history_import_id", `TEXT`},
 		{"history_detection_id", `INTEGER`},
 	} {
@@ -347,12 +348,13 @@ func (store *Store) migrateBlockHistory(ctx context.Context) error {
 		started_at_unix_ms INTEGER NOT NULL,
 		expires_at_unix_ms INTEGER NOT NULL CHECK (expires_at_unix_ms > started_at_unix_ms),
 		history_import_id TEXT,
-		history_detection_id INTEGER
+		history_detection_id INTEGER,
+		detection_id INTEGER
 	)`); err != nil {
 		return fmt.Errorf("create migrated block history: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO block_history_new(id,ip,rule_id,action,started_at_unix_ms,expires_at_unix_ms,history_import_id,history_detection_id)
-		SELECT id,ip,rule_id,action,started_at_unix_ms,expires_at_unix_ms,history_import_id,history_detection_id FROM block_history`); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO block_history_new(id,ip,rule_id,action,started_at_unix_ms,expires_at_unix_ms,history_import_id,history_detection_id,detection_id)
+		SELECT id,ip,rule_id,action,started_at_unix_ms,expires_at_unix_ms,history_import_id,history_detection_id,detection_id FROM block_history`); err != nil {
 		return fmt.Errorf("copy block history: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DROP TABLE block_history`); err != nil {
@@ -612,11 +614,17 @@ func (store *Store) WriteTrafficSamples(ctx context.Context, samples []metrics.S
 }
 
 func (store *Store) RecordDetection(ctx context.Context, detection engine.Detection, event request.Event) error {
+	_, err := store.RecordDetectionID(ctx, detection, event)
+	return err
+}
+
+// RecordDetectionID persists a live detection and returns its immutable ID.
+func (store *Store) RecordDetectionID(ctx context.Context, detection engine.Detection, event request.Event) (int64, error) {
 	groupValues, err := json.Marshal([]string{detection.GroupValue})
 	if err != nil {
-		return fmt.Errorf("encode detection group values: %w", err)
+		return 0, fmt.Errorf("encode detection group values: %w", err)
 	}
-	_, err = store.db.ExecContext(ctx, `INSERT INTO detections (
+	result, err := store.db.ExecContext(ctx, `INSERT INTO detections (
 		log_source, event_time_unix_ns, event_time_text, recorded_at_unix_ms,
 		rule_id, grouping_id, group_values_json,
 		trigger_ip, trigger_user_agent, method, path, raw_query, protocol, raw_event, reason, status, request_count, window_millis,
@@ -644,9 +652,13 @@ func (store *Store) RecordDetection(ctx context.Context, detection engine.Detect
 		detection.DryRun,
 	)
 	if err != nil {
-		return fmt.Errorf("record detection: %w", err)
+		return 0, fmt.Errorf("record detection: %w", err)
 	}
-	return nil
+	id, err := result.LastInsertId()
+	if err != nil {
+		return 0, fmt.Errorf("read detection id: %w", err)
+	}
+	return id, nil
 }
 
 // RecordBlock persists an applied firewall block. Calls for a newly applied
@@ -659,6 +671,11 @@ func (store *Store) RecordBlock(ctx context.Context, ip netip.Addr, ruleID strin
 // RecordBlockWithAction persists an applied action and its active firewall
 // lease. action is the effective configured rule action.
 func (store *Store) RecordBlockWithAction(ctx context.Context, ip netip.Addr, ruleID, action string, startedAt, expiresAt time.Time) error {
+	return store.RecordBlockWithActionForDetection(ctx, ip, ruleID, action, startedAt, expiresAt, 0)
+}
+
+// RecordBlockWithActionForDetection links an applied action to its live detection.
+func (store *Store) RecordBlockWithActionForDetection(ctx context.Context, ip netip.Addr, ruleID, action string, startedAt, expiresAt time.Time, detectionID int64) error {
 	if !ip.IsValid() || ruleID == "" || action == "" || !expiresAt.After(startedAt) {
 		return fmt.Errorf("invalid block record")
 	}
@@ -679,7 +696,7 @@ func (store *Store) RecordBlockWithAction(ctx context.Context, ip netip.Addr, ru
 	if err != nil {
 		return fmt.Errorf("record active block for %s: %w", ip, err)
 	}
-	if err := insertBlockHistory(ctx, tx, ip, ruleID, action, startedAt, expiresAt); err != nil {
+	if err := insertBlockHistoryForDetection(ctx, tx, ip, ruleID, action, startedAt, expiresAt, detectionID); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -763,7 +780,11 @@ type blockHistoryWriter interface {
 }
 
 func insertBlockHistory(ctx context.Context, db blockHistoryWriter, ip netip.Addr, ruleID, action string, startedAt, expiresAt time.Time) error {
-	if _, err := db.ExecContext(ctx, `INSERT INTO block_history(ip,rule_id,action,started_at_unix_ms,expires_at_unix_ms) VALUES(?,?,?,?,?)`, ip.Unmap().String(), ruleID, action, startedAt.UnixMilli(), expiresAt.UnixMilli()); err != nil {
+	return insertBlockHistoryForDetection(ctx, db, ip, ruleID, action, startedAt, expiresAt, 0)
+}
+
+func insertBlockHistoryForDetection(ctx context.Context, db blockHistoryWriter, ip netip.Addr, ruleID, action string, startedAt, expiresAt time.Time, detectionID int64) error {
+	if _, err := db.ExecContext(ctx, `INSERT INTO block_history(ip,rule_id,action,started_at_unix_ms,expires_at_unix_ms,detection_id) VALUES(?,?,?,?,?,NULLIF(?,0))`, ip.Unmap().String(), ruleID, action, startedAt.UnixMilli(), expiresAt.UnixMilli(), detectionID); err != nil {
 		return fmt.Errorf("record block history for %s: %w", ip, err)
 	}
 	return nil

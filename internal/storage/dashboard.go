@@ -44,13 +44,15 @@ type DashboardDetection struct {
 	Threshold  int64  `json:"threshold"`
 }
 type DashboardBlock struct {
-	IP        string `json:"ip"`
-	Rule      string `json:"rule"`
-	Action    string `json:"action"`
-	StartedAt int64  `json:"started_at"`
-	ExpiresAt int64  `json:"expires_at"`
-	Origin    string `json:"origin"`
-	Active    bool   `json:"active"`
+	IP          string `json:"ip"`
+	Rule        string `json:"rule"`
+	Action      string `json:"action"`
+	StartedAt   int64  `json:"started_at"`
+	StartedAtMS int64  `json:"started_at_ms"`
+	ExpiresAt   int64  `json:"expires_at"`
+	Origin      string `json:"origin"`
+	Active      bool   `json:"active"`
+	DetectionID int64  `json:"detection_id,omitempty"`
 }
 type RuleDetectionPoint struct {
 	Rule     string `json:"rule"`
@@ -316,7 +318,7 @@ func (r *Reader) Dashboard(ctx context.Context, from, to time.Time, before int64
 		key := fmt.Sprintf("%s\x00%s\x00%d", b.IP, b.RuleID, b.StartedAt.UnixMilli())
 		_, isActive := activeByHistoryKey[key]
 		historyKeys[key] = struct{}{}
-		d.Blocks = append(d.Blocks, DashboardBlock{b.IP.String(), b.RuleID, b.Action, b.StartedAt.Unix(), b.ExpiresAt.Unix(), b.Origin, isActive})
+		d.Blocks = append(d.Blocks, DashboardBlock{IP: b.IP.String(), Rule: b.RuleID, Action: b.Action, StartedAt: b.StartedAt.Unix(), StartedAtMS: b.StartedAt.UnixMilli(), ExpiresAt: b.ExpiresAt.Unix(), Origin: b.Origin, Active: isActive, DetectionID: b.DetectionID})
 	}
 	for _, b := range active {
 		key := fmt.Sprintf("%s\x00%s\x00%d", b.IP, b.RuleID, b.StartedAt.UnixMilli())
@@ -327,7 +329,7 @@ func (r *Reader) Dashboard(ctx context.Context, from, to time.Time, before int64
 		if b.Origin == "external" {
 			action = "external"
 		}
-		d.Blocks = append(d.Blocks, DashboardBlock{b.IP.String(), b.RuleID, action, b.StartedAt.Unix(), b.ExpiresAt.Unix(), b.Origin, true})
+		d.Blocks = append(d.Blocks, DashboardBlock{IP: b.IP.String(), Rule: b.RuleID, Action: action, StartedAt: b.StartedAt.Unix(), StartedAtMS: b.StartedAt.UnixMilli(), ExpiresAt: b.ExpiresAt.Unix(), Origin: b.Origin, Active: true})
 	}
 	return d, tx.Commit()
 }

@@ -461,7 +461,8 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) error {
 			if evaluation.Detection == nil {
 				continue
 			}
-			if err := database.RecordDetection(context.Background(), *evaluation.Detection, event); err != nil {
+			detectionID, err := database.RecordDetectionID(context.Background(), *evaluation.Detection, event)
+			if err != nil {
 				return matched, fmt.Errorf("persist detection: %w", err)
 			}
 			statistics.emittedDetections++
@@ -477,7 +478,7 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) error {
 					logger.Error("persist soft-block decision", "rule", detection.RuleID, "error", err)
 				}
 			} else if actionName == config.RuleActionNFTables || actionName == config.RuleActionIPTables || actionName == config.RuleActionCustom {
-				result, err := manager.Process(ctx, *evaluation.Detection, time.Now())
+				result, err := manager.ProcessDetection(ctx, *evaluation.Detection, time.Now(), detectionID)
 				logBlockResult(logger, result, false)
 				if err != nil {
 					logger.Error("persist active block", "ip", result.IP, "error", err)

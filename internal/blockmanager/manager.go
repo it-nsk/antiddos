@@ -332,6 +332,15 @@ func (manager *Manager) RemoveWhitelisted(ctx context.Context, isWhitelisted fun
 
 // Process applies the policy to a detection and performs/persists an eligible block.
 func (manager *Manager) Process(ctx context.Context, detection engine.Detection, now time.Time) (action.Result, error) {
+	return manager.process(ctx, detection, now, 0)
+}
+
+// ProcessDetection links a successfully applied action to its stored detection.
+func (manager *Manager) ProcessDetection(ctx context.Context, detection engine.Detection, now time.Time, detectionID int64) (action.Result, error) {
+	return manager.process(ctx, detection, now, detectionID)
+}
+
+func (manager *Manager) process(ctx context.Context, detection engine.Detection, now time.Time, detectionID int64) (action.Result, error) {
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
 	if detection.GroupField == engine.GroupByIP && manager.whitelist != nil {
@@ -391,7 +400,7 @@ func (manager *Manager) Process(ctx context.Context, detection engine.Detection,
 		if actionName == "" {
 			actionName = "block"
 		}
-		if err := manager.store.RecordBlockWithAction(ctx, decision.IP, decision.RuleID, actionName, now, decision.ExpiresAt); err != nil {
+		if err := manager.store.RecordBlockWithActionForDetection(ctx, decision.IP, decision.RuleID, actionName, now, decision.ExpiresAt, detectionID); err != nil {
 			return result, fmt.Errorf("persist active block: %w", err)
 		}
 		if strike > 0 {
