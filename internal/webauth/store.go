@@ -23,6 +23,8 @@ import (
 const DefaultPath = "/var/lib/antiddos-web/users.sqlite"
 const SessionTTL = 8 * time.Hour
 const IdleTTL = 30 * time.Minute
+const RememberSessionTTL = 30 * 24 * time.Hour
+const RememberIdleTTL = 48 * time.Hour
 
 var ErrCredentials = errors.New("invalid username or password")
 var ErrSession = errors.New("session expired")
@@ -197,6 +199,14 @@ func tokenHash(token string) string {
 	return hex.EncodeToString(v[:])
 }
 func (s *Store) Login(ctx context.Context, username, password string, now time.Time) (string, Session, error) {
+	return s.login(ctx, username, password, now, false)
+}
+
+func (s *Store) LoginRemember(ctx context.Context, username, password string, now time.Time) (string, Session, error) {
+	return s.login(ctx, username, password, now, true)
+}
+
+func (s *Store) login(ctx context.Context, username, password string, now time.Time, remember bool) (string, Session, error) {
 	var u User
 	var hash []byte
 	err := s.db.QueryRowContext(ctx, `SELECT id,username,role,created_at,password_hash FROM web_users WHERE username=?`, username).Scan(&u.ID, &u.Username, &u.Role, &u.CreatedAt, &hash)
@@ -218,13 +228,17 @@ func (s *Store) Login(ctx context.Context, username, password string, now time.T
 	if err != nil {
 		return "", Session{}, err
 	}
-	session := Session{User: u, CSRF: csrf, ExpiresAt: now.Add(SessionTTL).Unix()}
+	ttl := SessionTTL
+	if remember {
+		ttl = RememberSessionTTL
+	}
+	session := Session{User: u, CSRF: csrf, ExpiresAt: now.Add(ttl).Unix()}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return "", Session{}, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM web_sessions WHERE expires_at<=? OR last_seen<=?`, now.Unix(), now.Add(-IdleTTL).Unix()); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM web_sessions WHERE expires_at<=? OR ((expires_at-last_seen)<=? AND last_seen<=?) OR ((expires_at-last_seen)>? AND last_seen<=?)`, now.Unix(), int64(SessionTTL.Seconds()), now.Add(-IdleTTL).Unix(), int64(SessionTTL.Seconds()), now.Add(-RememberIdleTTL).Unix()); err != nil {
 		return "", Session{}, err
 	}
 	var current []byte
@@ -251,12 +265,19 @@ func (s *Store) Authenticate(ctx context.Context, token string, now time.Time) (
 		return v, ErrSession
 	}
 	err := s.db.QueryRowContext(ctx, `SELECT u.id,u.username,u.role,u.created_at,s.csrf,s.expires_at,s.last_seen
- FROM web_sessions s JOIN web_users u ON u.id=s.user_id WHERE token_hash=? AND expires_at>? AND last_seen>?`, tokenHash(token), now.Unix(), now.Add(-IdleTTL).Unix()).Scan(&v.User.ID, &v.User.Username, &v.User.Role, &v.User.CreatedAt, &v.CSRF, &v.ExpiresAt, &seen)
+ FROM web_sessions s JOIN web_users u ON u.id=s.user_id WHERE token_hash=? AND expires_at>?`, tokenHash(token), now.Unix()).Scan(&v.User.ID, &v.User.Username, &v.User.Role, &v.User.CreatedAt, &v.CSRF, &v.ExpiresAt, &seen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, ErrSession
 	}
 	if err != nil {
 		return v, err
+	}
+	idle := IdleTTL
+	if v.ExpiresAt-seen > int64(SessionTTL.Seconds()) {
+		idle = RememberIdleTTL
+	}
+	if seen <= now.Add(-idle).Unix() {
+		return v, ErrSession
 	}
 	if now.Unix()-seen >= 60 {
 		_, err = s.db.ExecContext(ctx, `UPDATE web_sessions SET last_seen=? WHERE token_hash=?`, now.Unix(), tokenHash(token))

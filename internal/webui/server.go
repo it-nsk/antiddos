@@ -490,7 +490,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, 429, "Login busy; try again shortly")
 		return
 	}
-	token, session, err := s.auth.Login(r.Context(), in.Username, in.Password, time.Now())
+	remember := in.Remember != nil && *in.Remember
+	var token string
+	var session webauth.Session
+	var err error
+	if remember {
+		token, session, err = s.auth.LoginRemember(r.Context(), in.Username, in.Password, time.Now())
+	} else {
+		token, session, err = s.auth.Login(r.Context(), in.Username, in.Password, time.Now())
+	}
 	if err != nil {
 		if errors.Is(err, webauth.ErrCredentials) {
 			fail(w, 401, "Invalid username or password")
@@ -499,8 +507,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
-	maxAge := int(webauth.SessionTTL.Seconds())
-	if in.Remember != nil && !*in.Remember {
+	maxAge := int(webauth.RememberSessionTTL.Seconds())
+	if !remember {
 		maxAge = 0
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: "/", HttpOnly: true, Secure: s.origin.Scheme == "https", SameSite: http.SameSiteStrictMode, MaxAge: maxAge})
