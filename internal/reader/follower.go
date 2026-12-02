@@ -61,6 +61,7 @@ type Follower struct {
 	path              string
 	reconcileInterval time.Duration
 	rotationGrace     time.Duration
+	rotationRetryBy   time.Time
 	logger            *slog.Logger
 	watcher           *fsnotify.Watcher
 	active            *logStream
@@ -85,24 +86,20 @@ func Open(options Options, logger *slog.Logger) (*Follower, error) {
 		logger = slog.Default()
 	}
 
-	watcher, err := fsnotify.NewBufferedWatcher(defaultEventBuffer)
+	path := filepath.Clean(options.Path)
+	watcher, err := watchDirectory(filepath.Dir(path))
 	if err != nil {
-		return nil, fmt.Errorf("create filesystem watcher: %w", err)
+		return nil, err
 	}
 
 	follower := &Follower{
 		source:            options.Source,
-		path:              filepath.Clean(options.Path),
+		path:              path,
 		reconcileInterval: options.ReconcileInterval,
 		rotationGrace:     options.RotationGrace,
 		once:              options.Once,
 		logger:            logger,
 		watcher:           watcher,
-	}
-
-	if err := watcher.Add(filepath.Dir(follower.path)); err != nil {
-		watcher.Close()
-		return nil, fmt.Errorf("watch log directory %q: %w", filepath.Dir(follower.path), err)
 	}
 
 	seekEnd := options.StartPosition == StartAtEnd
@@ -116,6 +113,27 @@ func Open(options Options, logger *slog.Logger) (*Follower, error) {
 	}
 
 	return follower, nil
+}
+
+// CheckWatchDirectory uses the same filesystem subscription as Open.
+func CheckWatchDirectory(path string) error {
+	watcher, err := watchDirectory(filepath.Dir(filepath.Clean(path)))
+	if err != nil {
+		return err
+	}
+	return watcher.Close()
+}
+
+func watchDirectory(dir string) (*fsnotify.Watcher, error) {
+	watcher, err := fsnotify.NewBufferedWatcher(defaultEventBuffer)
+	if err != nil {
+		return nil, fmt.Errorf("create filesystem watcher: %w", err)
+	}
+	if err := watcher.Add(dir); err != nil {
+		watcher.Close()
+		return nil, fmt.Errorf("watch log directory %q: %w", dir, err)
+	}
+	return watcher, nil
 }
 
 func (f *Follower) Run(ctx context.Context, lines chan<- Line) error {
@@ -199,6 +217,7 @@ func (f *Follower) reconcile(ctx context.Context, lines chan<- Line) error {
 	}
 
 	if os.SameFile(openInfo, pathInfo) {
+		f.rotationRetryBy = time.Time{}
 		if pathInfo.Size() < f.active.offset {
 			f.logger.Warn("log file was truncated; restarting at beginning", "path", f.path, "old_offset", f.active.offset, "new_size", pathInfo.Size())
 			if _, err := f.active.file.Seek(0, io.SeekStart); err != nil {
@@ -219,8 +238,22 @@ func (f *Follower) reconcile(ctx context.Context, lines chan<- Line) error {
 			f.logger.Warn("new log disappeared during rotation; waiting for creation", "path", f.path)
 			return nil
 		}
+		// logrotate may create a file before applying its final mode.
+		// Keep the old descriptor and retry opening the replacement from
+		// offset zero, bounded by the existing rotation grace period.
+		if errors.Is(err, os.ErrPermission) {
+			now := time.Now()
+			if f.rotationRetryBy.IsZero() {
+				f.rotationRetryBy = now.Add(f.rotationGrace)
+				f.logger.Warn("new log not readable during rotation; will retry", "path", f.path, "error", err)
+			}
+			if now.Before(f.rotationRetryBy) {
+				return nil
+			}
+		}
 		return err
 	}
+	f.rotationRetryBy = time.Time{}
 	f.beginRotationDrain(old)
 	return f.readAvailable(ctx, lines, f.active)
 }

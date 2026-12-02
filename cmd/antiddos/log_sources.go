@@ -16,6 +16,7 @@ import (
 
 	"github.com/it-nsk/antiddos/internal/config"
 	"github.com/it-nsk/antiddos/internal/parser"
+	"github.com/it-nsk/antiddos/internal/reader"
 	"golang.org/x/sys/unix"
 )
 
@@ -92,7 +93,7 @@ func logSourcesCommand(args []string, input io.Reader, out, diagnostics io.Write
 	var failures []error
 	for _, path := range paths {
 		source := byPath[path]
-		sampled, matched, err := checkLogSource(path, source, *skipInvalid)
+		sampled, matched, err := checkLogSource(path, source, *generateConfig || *skipInvalid)
 		if err != nil {
 			if *skipInvalid {
 				fmt.Fprintf(diagnostics, "Skipped %s: %v\n", path, err)
@@ -103,11 +104,11 @@ func logSourcesCommand(args []string, input io.Reader, out, diagnostics io.Write
 		}
 		switch {
 		case sampled == 0:
-			fmt.Fprintf(diagnostics, "%s: readable, format accepted, no log lines to verify\n", path)
+			fmt.Fprintf(diagnostics, "%s: readable, directory watch works, format accepted, no log lines to verify\n", path)
 		case matched == 0:
-			fmt.Fprintf(diagnostics, "%s: readable, 0/%d sample lines contain a supported error event\n", path, sampled)
+			fmt.Fprintf(diagnostics, "%s: readable, directory watch works, 0/%d sample lines contain a supported error event\n", path, sampled)
 		default:
-			fmt.Fprintf(diagnostics, "%s: readable, %d/%d sample lines parsed\n", path, matched, sampled)
+			fmt.Fprintf(diagnostics, "%s: readable, directory watch works, %d/%d sample lines parsed\n", path, matched, sampled)
 		}
 		checkedPaths = append(checkedPaths, path)
 	}
@@ -130,9 +131,7 @@ func logSourcesCommand(args []string, input io.Reader, out, diagnostics io.Write
 		document["block_mode"] = config.BlockModeDryRun
 		rules := starterLogRules(sources)
 		document["engine"] = map[string][]starterLogRule{"rules": rules}
-		if *skipInvalid {
-			fmt.Fprintf(diagnostics, "Prepared %d log sources and %d rules in dry_run mode\n", len(sources), len(rules))
-		}
+		fmt.Fprintf(diagnostics, "Prepared %d log sources and %d rules in dry_run mode\n", len(sources), len(rules))
 	}
 	return encoder.Encode(document)
 }
@@ -246,6 +245,9 @@ func checkLogSource(path string, source discoveredLog, checkSystemdPaths bool) (
 	}
 	if !info.Mode().IsRegular() {
 		return 0, 0, errors.New("not a regular file")
+	}
+	if err := reader.CheckWatchDirectory(path); err != nil {
+		return 0, 0, err
 	}
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 64<<10), 1<<20)
