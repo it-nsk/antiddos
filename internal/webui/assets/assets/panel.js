@@ -51,8 +51,12 @@ async function loadPanel() {
       }
       logFrames.splice(0,logFrames.length,...traffic.values());
       blocks.splice(0,blocks.length,...(data.blocks || []));
-      incidents.splice(0,incidents.length,...detections.map(d=>({start:Date.parse(d.event_time),rule:{name:d.rule},hits:1,
-        ips:d.ip?[d.ip]:[],requests:d.count,blocked:null,delay:null})));
+      const applied = new Map((data.blocks || []).filter(b => b.detection_id && ['nftables','iptables','soft_block','custom'].includes(b.action)).map(b => [b.detection_id, b]));
+      incidents.splice(0,incidents.length,...detections.map(d => {
+        const block = applied.get(d.id);
+        const delay = block ? Math.max(0, (block.started_at_ms || block.started_at * 1000) - Date.parse(d.event_time)) : null;
+        return {start:Date.parse(d.event_time),rule:{name:d.rule},hits:1,ips:d.ip?[d.ip]:[],requests:d.count,blocked:block ? 1 : null,delay};
+      }));
       for(const source of sources) records[source]=[];
       for(const d of detections) {
         (records[d.source_id] ||= []).push({id:d.id,time:Date.parse(d.event_time),ip:d.ip,method:d.method,status:d.status,

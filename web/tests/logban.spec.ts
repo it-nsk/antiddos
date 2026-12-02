@@ -50,6 +50,12 @@ test('original LogBan layout, real data, navigation, theme and mobile',async({pa
  await page.screenshot({path:'../runtime/web-e2e/logban-mobile.png',fullPage:true});
  expect(errors).toEqual([]);
 });
+test('observation history is not labelled as a removed block',async({page})=>{
+ await login(page);await page.goto('/#blocks');
+ const observation=page.locator('#block-list tr').filter({hasText:'192.0.2.10'}).first();
+ await expect(observation).toContainText('Наблюдение');
+ await expect(observation).not.toContainText('Снята');
+});
 test('rule edits persist on backend and after reload; server validation stays visible',async({page})=>{
  await login(page);await page.goto('/#rules');
  await page.getByRole('button',{name:'Редактировать homepage',exact:true}).click();
