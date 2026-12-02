@@ -121,7 +121,10 @@ function initBlocks(items, manualAction, currentConfig) {
       const row = list.insertRow();
       const actionNames = {dry_run:'Наблюдение', nftables:'Блокировка nftables', iptables:'Блокировка iptables', soft_block:'Проверка CAPTCHA', custom:'Своё действие', manual:'Ручная блокировка', external:'Внешний firewall', observe:'Наблюдение', block:'Блокировка (исторический тип не определён)'};
       const action = actionNames[item.action] || item.action;
-      const state = item.active ? 'Активно' : (isWhitelisted(item) ? 'Whitelist' : (item.expires_at <= now ? 'Истекло' : 'Снята'));
+      // dry_run is a journal entry, never a firewall lease.  Calling it
+      // "Снята" suggests that a block was applied and then removed.
+      const observation = ['dry_run', 'observe'].includes(item.action);
+      const state = observation ? 'Наблюдение' : (item.active ? 'Активно' : (isWhitelisted(item) ? 'Whitelist' : (item.expires_at <= now ? 'Истекло' : 'Снята')));
       for(const value of [item.ip,item.rule || 'Внешняя блокировка',action,time(item.started_at)])
         row.insertCell().textContent=value;
       row.insertCell().textContent = time(item.expires_at);
