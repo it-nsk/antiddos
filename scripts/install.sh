@@ -72,12 +72,161 @@ Options:
 
 Existing /etc/antiddos/config.json and SQLite data are preserved.
 Fresh installations try Nginx log detection when Nginx and Python 3 are available.
+The installer attempts to install missing prerequisites using the system package manager.
 EOF
 }
 
 fail() {
     echo "ERROR: $*" >&2
     exit 1
+}
+
+package_for_command() {
+    case "$1" in
+        setfacl) echo acl ;;
+        nft) echo nftables ;;
+        runuser|setpriv) echo util-linux ;;
+        *) echo "$1" ;;
+    esac
+}
+
+ensure_dependencies() {
+    local name package manager=""
+    local -a packages=() missing=()
+    for name in "$@"; do
+        command -v "$name" >/dev/null && continue
+        missing+=("$name")
+        package="$(package_for_command "$name")"
+        if [[ " ${packages[*]-} " != *" $package "* ]]; then
+            packages+=("$package")
+        fi
+    done
+    if [[ -z "${missing[0]-}" ]]; then
+        return 0
+    fi
+    for manager in apt-get dnf yum; do
+        if command -v "$manager" >/dev/null; then
+            break
+        fi
+    done
+    command -v "$manager" >/dev/null ||
+        fail "missing commands: ${missing[*]}; install packages: ${packages[*]}, then rerun the installer"
+    echo "Installing missing prerequisites: ${packages[*]}"
+    if [[ "$manager" == apt-get ]]; then
+        DEBIAN_FRONTEND=noninteractive apt-get update ||
+            fail "apt-get update failed; check the package repositories, install ${packages[*]}, then rerun the installer"
+    fi
+    DEBIAN_FRONTEND=noninteractive "$manager" install -y "${packages[@]}" ||
+        fail "could not install ${packages[*]}; run 'sudo $manager install -y ${packages[*]}' and rerun the installer"
+    for name in "${missing[@]}"; do
+        command -v "$name" >/dev/null ||
+            fail "missing command '$name' after package installation; install the package providing '$name' and rerun the installer"
+    done
+}
+
+grant_nginx_log_access() {
+    local path="$1"
+    local dir=/var/log/nginx
+    case "$path" in
+        "$dir/access.log"|"$dir/error.log") ;;
+        *) return 0 ;;
+    esac
+    # Adjust only the stock log directory. A symlink or an operator-managed
+    # directory must be configured by its owner.
+    [[ -d "$dir" && "$(cd -P -- "$dir" && pwd)" == "$dir" &&
+        "$(stat -c '%u' "$dir")" == 0 ]] || return 0
+    if [[ -L "$path" || ( -e "$path" && ! -f "$path" ) ]]; then
+        return 0
+    fi
+    if [[ ! -f /etc/almalinux-release ]] &&
+        runuser -u "$service_user" -- test -r "$dir" &&
+        runuser -u "$service_user" -- test -x "$dir" &&
+        { [[ ! -e "$path" ]] || runuser -u "$service_user" -- test -r "$path"; }; then
+        return 0
+    fi
+    ensure_dependencies setfacl
+    # AlmaLinux logrotate creates the next files with mode 0640. The default
+    # ACL preserves read access on those files, while the directory ACL lets
+    # the daemon watch for replacement of the current file.
+    setfacl -m "u:$service_user:rx,d:u:$service_user:r--" "$dir" ||
+        fail "could not configure read/watch access on $dir; grant $service_user r-x on the directory and read access on rotated log files, then rerun"
+    if [[ -f "$path" ]] && ! runuser -u "$service_user" -- test -r "$path"; then
+        [[ "$(stat -c '%h' "$path")" == 1 ]] || return 0
+        setfacl -m "u:$service_user:r--" "$path" ||
+            fail "could not configure read access on $path; grant $service_user read access and rerun"
+    fi
+}
+
+grant_nginx_logs_from_json() {
+    local file="$1" kind="$2" stock_logs path
+    stock_logs="$(python3 -c '
+import json, sys
+document = json.load(sys.stdin)
+sources = document.get("log_sources") or {}
+if sys.argv[1] == "inventory":
+    paths = set(sources)
+else:
+    paths = {document.get("log_file")}
+    for source in sources.values():
+        if isinstance(source, str):
+            paths.add(source)
+        else:
+            paths.add(source.get("path"))
+            paths.update(source.get("paths") or [])
+for path in ("/var/log/nginx/access.log", "/var/log/nginx/error.log"):
+    if path in paths:
+        print(path)
+' "$kind" < "$file")" || fail "could not read log paths in $file; correct the JSON and rerun the installer"
+    while IFS= read -r path; do
+        grant_nginx_log_access "$path"
+    done <<< "$stock_logs"
+}
+
+service_start_failed() {
+    local unit="$1" reason="$2"
+    systemctl status "$unit" --no-pager --full >&2 || true
+    journalctl -u "$unit" -n 30 --no-pager >&2 || true
+    if [[ "$unit" == "$service_name" ]]; then
+        fail "$unit: $reason. Use the errors above to install any missing package, correct log paths in $config_path, or grant $service_user read access to the log and read/search access to its directory. Then rerun the installer."
+    fi
+    fail "$unit: $reason. Fix the reported problem above, then rerun the installer."
+}
+
+wait_for_service() {
+    local unit="$1" since="$2" marker="$3"
+    local status pid="" first_ready_pid="" entry messages
+    local attempt
+    for ((attempt=0; attempt<30; attempt++)); do
+        status="$(systemctl show "$unit" -p MainPID -p ActiveState -p SubState)" ||
+            service_start_failed "$unit" "could not query the service state"
+        if [[ "$status" == *'ActiveState=failed'* || "$status" == *'SubState=auto-restart'* ]]; then
+            service_start_failed "$unit" "the process exited during startup"
+        fi
+        pid=""
+        while IFS= read -r entry; do
+            if [[ "$entry" == MainPID=* ]]; then
+                pid="${entry#MainPID=}"
+            fi
+        done <<< "$status"
+        if [[ -n "$first_ready_pid" && "$first_ready_pid" != "$pid" ]]; then
+            service_start_failed "$unit" "the process restarted after reporting readiness"
+        fi
+        if [[ "$pid" =~ ^[1-9][0-9]*$ && "$status" == *'ActiveState=active'* ]]; then
+            messages="$(journalctl -b --since "$since" --no-pager -o cat "_SYSTEMD_UNIT=$unit" "_PID=$pid")" ||
+                service_start_failed "$unit" "could not read startup messages"
+            if [[ "$unit" == "$service_name" && "$messages" == *'msg="log file does not exist; waiting for creation"'* ]]; then
+                service_start_failed "$unit" "create the missing log shown above or point $config_path to an existing log"
+            fi
+            if [[ "$messages" == *"msg=\"$marker\""* ]]; then
+                [[ "$first_ready_pid" != "$pid" ]] || return 0
+                first_ready_pid="$pid"
+            fi
+        elif [[ -n "$first_ready_pid" ]]; then
+            service_start_failed "$unit" "the process stopped after reporting readiness"
+        fi
+        sleep 1
+    done
+    service_start_failed "$unit" "the process did not confirm readiness"
 }
 
 mask_email() {
@@ -353,22 +502,28 @@ if [[ "$release_version" != "latest" ]]; then
         fail "--version must look like v0.1.0"
 fi
 
-for command in curl tar sha256sum install mktemp getent groupadd useradd usermod \
-    chown chmod systemctl runuser journalctl sed head tail stat dirname mv rm awk \
-    sleep uname setpriv date; do
-    command -v "$command" >/dev/null || fail "required command is not installed: $command"
+for command in sha256sum install mktemp getent groupadd useradd usermod \
+    chown chmod systemctl journalctl sed head tail stat dirname mv rm awk \
+    sleep uname date; do
+    command -v "$command" >/dev/null || fail "install the package providing '$command' and rerun the installer"
 done
+dependencies=(curl tar runuser setpriv)
+if ((install_soft_block)); then
+    dependencies+=(openssl)
+fi
+if ((migrate_from_nftables)); then
+    dependencies+=(nft)
+fi
+if [[ ! -e "$config_path" && -z "$log_file_override" ]] && command -v nginx >/dev/null; then
+    dependencies+=(python3)
+elif [[ -f /etc/almalinux-release && -f "$config_path" && -d /var/log/nginx ]]; then
+    dependencies+=(python3)
+fi
+ensure_dependencies "${dependencies[@]}"
 
 systemd_version="$(systemctl --version | awk 'NR == 1 { print $2 }')"
 if [[ "$systemd_version" =~ ^[0-9]+$ ]] && ((systemd_version < 229)); then
     legacy_systemd=1
-fi
-
-if ((install_soft_block)); then
-    command -v openssl >/dev/null || fail "required command is not installed: openssl"
-fi
-if ((migrate_from_nftables)); then
-    command -v nft >/dev/null || fail "required command is not installed: nft"
 fi
 
 build_dir="$(mktemp -d /tmp/antiddos-install.XXXXXX)"
@@ -579,6 +734,7 @@ if getent group adm >/dev/null; then
     usermod -a -G adm "$service_user"
 fi
 if [[ -n "$configured_log" ]]; then
+    grant_nginx_log_access "$configured_log"
     for readable_path in "$(dirname "$configured_log")" "$configured_log"; do
         if [[ -e "$readable_path" ]]; then
             path_group="$(stat -c '%G' "$readable_path")"
@@ -590,6 +746,9 @@ if [[ -n "$configured_log" ]]; then
 fi
 
 if [[ -e "$config_path" || -L "$config_path" ]]; then
+    if [[ -z "$configured_log" && -f /etc/almalinux-release && -d /var/log/nginx && -s "$config_path" ]]; then
+        grant_nginx_logs_from_json "$config_path" config
+    fi
     chown root:"$service_group" "$config_path"
     chmod 0640 "$config_path"
     echo "      Preserved existing ${config_path}"
@@ -603,14 +762,23 @@ else
         discovery="${build_dir}/discover-nginx-domains.py"
         if [[ -f "$discovery" ]] && command -v python3 >/dev/null && command -v nginx >/dev/null; then
             echo "      Detecting Nginx logs and checking access as ${service_user}"
-            if python3 "$discovery" --with-logs | \
-                runuser -u "$service_user" -- "$binary_path" log-sources --generate-config --skip-invalid >"$config_tmp"; then
-                config_source="detected Nginx logs (dry_run)"
-            else
-                echo "WARNING: Nginx log detection produced no usable configuration; using the example. Configure sources manually." >&2
+            inventory_path="${build_dir}/nginx-logs.json"
+            if python3 "$discovery" --with-logs > "$inventory_path"; then
+                grant_nginx_logs_from_json "$inventory_path" inventory
+                if runuser -u "$service_user" -- "$binary_path" log-sources --generate-config < "$inventory_path" > "$config_tmp"; then
+                    config_source="detected Nginx logs (dry_run)"
+                fi
+            fi
+            if [[ -z "$config_source" ]] && ((start_service)); then
+                fail "could not use the discovered Nginx logs; fix the path, format or permissions shown above (read the file and watch its directory as $service_user), then rerun. Use --log-file PATH for an explicit combined log or --no-start to configure sources manually"
+            elif [[ -z "$config_source" ]]; then
+                echo "WARNING: Nginx log discovery failed; configure a source before starting the service." >&2
             fi
         else
             echo "      Nginx log detection unavailable (requires Nginx, Python 3 and discovery support in the release)."
+            if ((start_service)); then
+                fail "install and start Nginx, or rerun with --log-file PATH for an existing combined log. Use --no-start to install the files and configure sources before starting"
+            fi
         fi
         if [[ -z "$config_source" ]]; then
             install -m 0600 "${build_dir}/config.example.json" "$config_tmp"
@@ -668,39 +836,32 @@ if ((start_service == 0)); then
     exit 0
 fi
 
-if [[ -n "$configured_log" && -e "$configured_log" ]]; then
-    if ! runuser -u "$service_user" -- head -c 0 "$configured_log" >/dev/null; then
-        fail "${service_user} cannot read ${configured_log}; grant its group read access and rerun the installer"
+if [[ -n "$configured_log" ]]; then
+    log_dir="$(dirname "$configured_log")"
+    if ! runuser -u "$service_user" -- test -r "$log_dir" ||
+        ! runuser -u "$service_user" -- test -x "$log_dir"; then
+        fail "$service_user cannot watch $log_dir; grant the account read and search access on the directory and rerun the installer"
+    fi
+    if [[ ! -f "$configured_log" ]] || ! runuser -u "$service_user" -- test -r "$configured_log"; then
+        fail "$service_user cannot read $configured_log; make sure the regular log file exists and grant the account read access before rerunning the installer"
     fi
 fi
 
 echo "[6/7] Enabling and restarting service"
 systemctl enable "$service_name" >/dev/null
+startup_since="$(date '+%Y-%m-%d %H:%M:%S')"
 if ! systemctl restart "$service_name"; then
-    systemctl status "$service_name" --no-pager --full || true
-    journalctl -u "$service_name" -n 30 --no-pager || true
-    fail "service failed to start"
+    service_start_failed "$service_name" "systemd could not start the daemon"
 fi
-
-if ! systemctl is-active --quiet "$service_name"; then
-    systemctl status "$service_name" --no-pager --full || true
-    journalctl -u "$service_name" -n 30 --no-pager || true
-    fail "service is not active"
-fi
-
-monitor_ready=0
+# This daemon message is emitted after the configured log readers have been
+# opened and subscribed to their parent directories.
+wait_for_service "$service_name" "$startup_since" "service started"
 monitor_user="$service_user"
 if ((legacy_systemd)); then
     monitor_user=root
 fi
-for _ in {1..30}; do
-    if runuser -u "$monitor_user" -- "$binary_path" monitor --once >/dev/null 2>&1; then
-        monitor_ready=1
-        break
-    fi
-    sleep 1
-done
-((monitor_ready == 1)) || fail "service is active, but SQLite monitor did not become ready"
+runuser -u "$monitor_user" -- "$binary_path" monitor --once >/dev/null ||
+    service_start_failed "$service_name" "the daemon started, but the SQLite monitor could not read its data"
 
 if ((install_soft_block)); then
     systemctl enable "$challenge_service_name" >/dev/null
@@ -729,8 +890,9 @@ if ((install_web)); then
         echo "Preserved existing web users: ${web_users_db}"
     fi
     systemctl enable antiddos-web.service >/dev/null
-    systemctl restart antiddos-web.service
-    systemctl is-active --quiet antiddos-web.service || fail "web service failed; check journalctl -u antiddos-web"
+    web_startup_since="$(date '+%Y-%m-%d %H:%M:%S')"
+    systemctl restart antiddos-web.service || service_start_failed antiddos-web.service "systemd could not start the web interface"
+    wait_for_service antiddos-web.service "$web_startup_since" "web interface started"
     echo
     echo "Web interface"
     echo "  URL:   http://127.0.0.1:8080"
@@ -752,6 +914,7 @@ if ((install_web)); then
     echo "    sudo systemctl restart ${service_name}"
 fi
 
+wait_for_service "$service_name" "$startup_since" "service started"
 echo
 echo "[7/7] Installation verified"
 echo "AntiDDoS"
