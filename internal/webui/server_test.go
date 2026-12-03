@@ -355,10 +355,13 @@ func TestAutomaticRuleRecalculationWithoutPriorAnalysis(t *testing.T) {
 				t.Fatal(err)
 			}
 			line := []byte("192.0.2.1 - - [01/Jan/2024:00:00:05 +0000] \"GET / HTTP/1.1\" 200 1 \"-\" \"test\"\n")
-			for _, name := range []string{logPath, logPath + ".1"} {
-				if err := os.WriteFile(name, line, 0600); err != nil {
-					t.Fatal(err)
-				}
+			if err := os.WriteFile(logPath+".1", line, 0600); err != nil {
+				t.Fatal(err)
+			}
+			// The archive preview has zero malformed rows, while the live
+			// snapshot contributes one. The UI should still show the result.
+			if err := os.WriteFile(logPath, append(line, []byte("malformed active log line\n")...), 0600); err != nil {
+				t.Fatal(err)
 			}
 			s, err := New(Options{Listen: "127.0.0.1:8080", Origin: base.origin.String(),
 				UsersDB: filepath.Join(dir, "users.sqlite"), HistoryAuto: true},
@@ -386,7 +389,7 @@ func TestAutomaticRuleRecalculationWithoutPriorAnalysis(t *testing.T) {
 				job := s.history.list()[0]
 				switch job.State {
 				case "published":
-					if job.Result == nil || job.Result.Parsed != 2 || job.Result.Detections != 1 || job.LivePublished {
+					if job.Result == nil || job.Result.Parsed != 2 || job.Result.Malformed != 1 || job.Result.Detections != 1 || job.LivePublished {
 						t.Fatalf("unexpected result: %+v", job)
 					}
 					return

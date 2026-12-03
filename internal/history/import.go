@@ -52,6 +52,7 @@ type ImportOptions struct {
 	PreflightBytes      int64
 	TempDirectory       string
 	AllowMalformed      int64
+	CountMalformedOnly  bool
 	From                time.Time
 	To                  time.Time
 	Progress            func(ImportProgress)
@@ -595,7 +596,7 @@ func buildSortChunks(ctx context.Context, files []candidate, logParser parser.Pa
 					result.Ignored++
 				} else {
 					result.Malformed++
-					if result.Malformed > options.AllowMalformed {
+					if !options.CountMalformedOnly && result.Malformed > options.AllowMalformed {
 						return nil, nil, fmt.Errorf("malformed line allowance exceeded at %s:%d (%d > %d)", file.path, lineNumber, result.Malformed, options.AllowMalformed)
 					}
 				}
