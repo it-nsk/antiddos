@@ -56,6 +56,20 @@ func TestSyslogSSHDParserDoesNotMisclassifySuccessfulLogin(t *testing.T) {
 	}
 }
 
+func TestSyslogSSHDParserDistinguishesOpenSSHFromOtherAuthServices(t *testing.T) {
+	p, _ := New(FormatSyslogSSHD, "")
+	_, err := p.Parse("Oct 26 13:20:01 host login[123]: pam_unix(login:auth): authentication failure; rhost=198.51.100.8")
+	if !IsIgnored(err) {
+		t.Fatalf("non-SSH authentication failure = %v, want ignored record", err)
+	}
+	for _, program := range []string{"sshd-session", "sshd-auth"} {
+		event, err := p.Parse("2026-10-25T00:08:42+00:00 host " + program + "[123]: Failed password for deploy from 2001:db8:: port 22 ssh2")
+		if err != nil || event.Path != "/ssh/failed" || event.IP.String() != "2001:db8::" {
+			t.Fatalf("%s: event = %+v, error = %v", program, event, err)
+		}
+	}
+}
+
 func TestSyslogSSHDParserTreatsBrokenFailureAsMalformed(t *testing.T) {
 	p, _ := New(FormatSyslogSSHD, "")
 	_, err := p.Parse("Oct 26 13:20:01 host sshd[123]: Failed password without a remote address")

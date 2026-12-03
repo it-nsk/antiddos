@@ -29,6 +29,7 @@ readonly web_users_db="/var/lib/antiddos-web/users.sqlite"
 readonly github_repository="it-nsk/antiddos"
 
 log_file_override=""
+ssh_log_file=""
 release_version="latest"
 start_service=1
 install_web=0
@@ -59,6 +60,7 @@ Install a verified release or a locally built checkout as systemd services.
 
 Options:
   --log-file PATH  Use a single Nginx combined log instead of first-install detection
+  --ssh-log-file PATH  Use this SSH syslog file on first install
   --version TAG    Install a specific release, for example v0.1.0
   --no-start       Install files without enabling or starting the service
   --web            Install the localhost web UI and create the initial admin
@@ -71,7 +73,8 @@ Options:
   -h, --help       Show this help
 
 Existing /etc/antiddos/config.json and SQLite data are preserved.
-Fresh installations try Nginx log detection when Nginx and Python 3 are available.
+Fresh installations look for a readable SSH syslog file and detect Nginx logs
+when Nginx and Python 3 are available.
 The installer attempts to install missing prerequisites using the system package manager.
 EOF
 }
@@ -398,6 +401,12 @@ while (($# > 0)); do
             log_file_override="$2"
             shift 2
             ;;
+        --ssh-log-file)
+            (($# >= 2)) || fail "--ssh-log-file requires a path"
+            [[ "$2" == /* && "$2" != *[[:cntrl:]]* ]] || fail "--ssh-log-file requires an absolute path on one line"
+            ssh_log_file="$2"
+            shift 2
+            ;;
         --version)
             (($# >= 2)) || fail "--version requires a tag"
             release_version="$2"
@@ -497,6 +506,10 @@ if [[ -n "$log_file_override" ]]; then
         fail "--log-file cannot override named log_sources; edit the existing config instead"
     fi
 fi
+if [[ -n "$ssh_log_file" ]]; then
+    [[ -z "$log_file_override" ]] || fail "--log-file selects single-source mode and cannot be combined with --ssh-log-file"
+    [[ ! -e "$config_path" && ! -L "$config_path" ]] || fail "--ssh-log-file applies only to first install; add the source in the panel or edit ${config_path}"
+fi
 if [[ "$release_version" != "latest" ]]; then
     [[ "$release_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || \
         fail "--version must look like v0.1.0"
@@ -592,6 +605,13 @@ fi
 for payload in antiddos antiddos.service antiddos-legacy.service antiddos-legacy-modules.conf config.example.json config.security.example.json antiddos.env.example; do
     [[ -f "${build_dir}/${payload}" ]] || fail "release archive is missing ${payload}"
 done
+log_source_help="$("${build_dir}/antiddos" log-sources --help 2>&1 || true)"
+ssh_discovery=0
+if [[ "$log_source_help" == *discover-ssh* ]]; then
+    ssh_discovery=1
+elif [[ -n "$ssh_log_file" ]]; then
+    fail "this release does not support --ssh-log-file"
+fi
 if ((install_soft_block)); then
     for payload in antiddos-challenge.service antiddos-soft-block.conf; do
         [[ -f "${build_dir}/${payload}" ]] || fail "installation payload is missing ${payload}"
@@ -756,31 +776,44 @@ else
     config_tmp="$(mktemp "${config_path}.XXXXXX")"
     config_source=""
     if [[ -n "$configured_log" ]]; then
+        [[ -z "$ssh_log_file" ]] || fail "remove the existing ANTIDDOS_LOG_FILE override to use --ssh-log-file"
         printf '{"log_file":"%s","block_mode":"dry_run"}\n' "$(json_escape "$configured_log")" >"$config_tmp"
         config_source="the manually configured log"
     else
         discovery="${build_dir}/discover-nginx-domains.py"
+        inventory=""
         if [[ -f "$discovery" ]] && command -v python3 >/dev/null && command -v nginx >/dev/null; then
-            echo "      Detecting Nginx logs and checking access as ${service_user}"
-            inventory_path="${build_dir}/nginx-logs.json"
-            if python3 "$discovery" --with-logs > "$inventory_path"; then
-                grant_nginx_logs_from_json "$inventory_path" inventory
-                if runuser -u "$service_user" -- "$binary_path" log-sources --generate-config < "$inventory_path" > "$config_tmp"; then
-                    config_source="detected Nginx logs (dry_run)"
-                fi
-            fi
-            if [[ -z "$config_source" ]] && ((start_service)); then
-                fail "could not use the discovered Nginx logs; fix the path, format or permissions shown above (read the file and watch its directory as $service_user), then rerun. Use --log-file PATH for an explicit combined log or --no-start to configure sources manually"
-            elif [[ -z "$config_source" ]]; then
-                echo "WARNING: Nginx log discovery failed; configure a source before starting the service." >&2
+            echo "      Detecting Nginx logs"
+            if inventory="$(python3 "$discovery" --with-logs)"; then
+                grant_nginx_logs_from_json /dev/stdin inventory <<< "$inventory"
+            else
+                inventory=""
+                echo "      [SKIP] Nginx detection failed. Check nginx -T or configure Nginx logs manually." >&2
             fi
         else
             echo "      Nginx log detection unavailable (requires Nginx, Python 3 and discovery support in the release)."
-            if ((start_service)); then
-                fail "install and start Nginx, or rerun with --log-file PATH for an existing combined log. Use --no-start to install the files and configure sources before starting"
+        fi
+        if ((ssh_discovery)) || [[ -n "$inventory" ]]; then
+            log_source_args=(--generate-config)
+            if [[ -n "$ssh_log_file" ]]; then
+                log_source_args+=(--ssh-log-file "$ssh_log_file")
+            elif ((ssh_discovery)); then
+                log_source_args+=(--discover-ssh)
+            fi
+            echo "      Checking log access as ${service_user}"
+            empty_inventory='{"log_sources":{}}'
+            if printf '%s\n' "${inventory:-$empty_inventory}" |
+                runuser -u "$service_user" -- "$binary_path" log-sources "${log_source_args[@]}" >"$config_tmp"; then
+                config_source="detected logs (dry_run)"
+            elif [[ -n "$ssh_log_file" ]]; then
+                fail "could not prepare log sources with --ssh-log-file; check the paths, formats and permissions reported above"
             fi
         fi
         if [[ -z "$config_source" ]]; then
+            if ((start_service)); then
+                fail "could not prepare detected logs; check paths, formats and permissions above. Use --log-file PATH for a combined access log, --ssh-log-file PATH for a syslog file, or --no-start to configure sources manually"
+            fi
+            echo "      [SKIP] No usable detected configuration. Using the example; configure sources before starting." >&2
             install -m 0600 "${build_dir}/config.example.json" "$config_tmp"
             config_source="the example"
         fi
