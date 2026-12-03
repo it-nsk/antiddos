@@ -828,7 +828,7 @@ prepare_automatic_history_access() {
     ensure_dependencies python3 setfacl
     # Grant read access only to configured logs and their numeric rotations.
     # Leave operator-managed or symlinked directories under their owner's control.
-    python3 - "$config_path" "$configured_log" "$web_user" "$service_user" <<'PYTHON'
+    python3 - "$config_path" "$configured_log" "$web_user" <<'PYTHON'
 import json
 import os
 import pathlib
@@ -837,7 +837,7 @@ import stat
 import subprocess
 import sys
 
-config, effective_log, web_user, daemon_user = sys.argv[1:]
+config, effective_log, web_user = sys.argv[1:]
 with open(config, encoding="utf-8") as file:
     cfg = json.load(file)
 sources = cfg.get("log_sources") or {}
@@ -864,8 +864,6 @@ for raw in set(filter(None, paths)):
         metadata = [p.stat() for p in ancestors]
         if any(s.st_uid != 0 or s.st_mode & 0o022 for s in metadata):
             continue
-        if not access(daemon_user, "-r", directory):
-            continue
         for parent in ancestors:
             if not access(web_user, "-x", parent):
                 grant(parent, "--x" if parent != directory else "r-x")
@@ -876,7 +874,10 @@ for raw in set(filter(None, paths)):
             if entry != path and not rotation.fullmatch(entry.name):
                 continue
             info = entry.lstat()
-            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and access(daemon_user, "-r", entry) and not access(web_user, "-r", entry):
+            # Files already rotated out of the live reader can have stricter
+            # ownership than its current log. The configured source, trusted
+            # directory and exact rotation name define which files to grant.
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not access(web_user, "-r", entry):
                 grant(entry, "r--")
     except (OSError, subprocess.CalledProcessError) as error:
         print(f"WARNING: could not prepare archive access for {path}: {error}", file=sys.stderr)
