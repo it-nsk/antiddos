@@ -503,7 +503,7 @@ if [[ "$release_version" != "latest" ]]; then
 fi
 
 for command in sha256sum install mktemp getent groupadd useradd usermod \
-    chown chmod systemctl journalctl sed head tail stat dirname mv rm awk \
+    chown chmod systemctl journalctl sed head tail stat dirname mv rm awk realpath \
     sleep uname date; do
     command -v "$command" >/dev/null || fail "install the package providing '$command' and rerun the installer"
 done
@@ -818,8 +818,47 @@ if ((install_web)); then
     echo "      Web enabled: rule and whitelist edits are isolated behind the daemon API"
 fi
 
+prepare_web_history_work() {
+    local exec_start work_dir resolved
+    exec_start="$(systemctl show antiddos-web.service -p ExecStart --value)" ||
+        fail "cannot read the web service command"
+    # systemctl renders the configured argv here. Handle literal paths and
+    # leave other argument forms to the web service's startup validation.
+    local work_pattern='[[:space:]]--history-work-dir([[:space:]]+|=)(/[A-Za-z0-9._/-]+)[[:space:]]'
+    if [[ ! "$exec_start" =~ $work_pattern ]]; then
+        return
+    fi
+    work_dir="${BASH_REMATCH[2]}"
+    resolved="$(realpath -m -- "$work_dir")" ||
+        fail "cannot resolve history work directory: $work_dir"
+    # This installer owns the conventional history work directory. Other
+    # absolute paths can refer to unrelated service data.
+    if [[ "$work_dir" != /var/lib/antiddos-history/work || "$resolved" != "$work_dir" ]]; then
+        return
+    fi
+    if runuser -u "$web_user" -- test -w "$work_dir" &&
+        runuser -u "$web_user" -- test -x "$work_dir"; then
+        return
+    fi
+    if [[ -d "$work_dir" ]]; then
+        # Transfer only the directory entry, never its contents.
+        (cd -P -- "$work_dir" && [[ "$PWD" == "$work_dir" ]] &&
+            chown --from=root:root "$web_user:$web_group" -- .) ||
+            fail "cannot prepare history work directory: $work_dir"
+    else
+        install -d -o "$web_user" -g "$web_group" -m 0700 -- "$work_dir" ||
+            fail "cannot create history work directory: $work_dir"
+    fi
+    runuser -u "$web_user" -- test -w "$work_dir" &&
+        runuser -u "$web_user" -- test -x "$work_dir" ||
+        fail "web service cannot write to history work directory: $work_dir"
+}
+
 echo "[5/7] Reloading systemd"
 systemctl daemon-reload
+if ((install_web)); then
+    prepare_web_history_work
+fi
 
 if ((migrate_from_nftables)); then
     "$binary_path" soft-block migrate-from-nftables \

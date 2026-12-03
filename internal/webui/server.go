@@ -112,6 +112,9 @@ func New(o Options, auth *webauth.Store, backend Backend, logger *slog.Logger) (
 		if err != nil || resolved != workDir {
 			return nil, fmt.Errorf("history work directory must not traverse symlinks: %v", err)
 		}
+		if err := checkHistoryWorkDirectory(workDir); err != nil {
+			return nil, err
+		}
 		jobs.workDir = workDir
 		jobs.nice, jobs.ioPriority = o.HistoryNice, o.HistoryIOPriority
 	}
@@ -763,4 +766,15 @@ func Serve(ctx context.Context, o Options, logger *slog.Logger) error {
 		<-done
 		return err
 	}
+}
+
+func checkHistoryWorkDirectory(directory string) error {
+	probe, err := os.MkdirTemp(directory, ".antiddos-history-probe-")
+	if err != nil {
+		return fmt.Errorf("history work directory %q is not writable by the web service: %w", directory, err)
+	}
+	if err := os.Remove(probe); err != nil {
+		return fmt.Errorf("clean history work directory probe: %w", err)
+	}
+	return nil
 }
