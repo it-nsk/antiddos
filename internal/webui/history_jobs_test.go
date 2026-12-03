@@ -3,6 +3,7 @@ package webui
 import (
 	"context"
 	"encoding/json"
+	"github.com/it-nsk/antiddos/internal/configservice"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -180,15 +181,44 @@ func TestManagedHistoryImportAndRuleComparison(t *testing.T) {
 	if response.Code != 200 || !strings.Contains(response.Body.String(), "192.0.2.1") {
 		t.Fatalf("isolated result UI API: %d %s", response.Code, response.Body.String())
 	}
+	for name, data := range map[string]string{"live.log": line, "live.log.1": line} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status, err := m.rewriteStatus()
+	if err != nil || !status.Rules["login"].Ready {
+		t.Fatalf("archive availability: %+v %v", status, err)
+	}
 	comparison, err := m.rewriteRule("login")
 	if err != nil {
 		t.Fatal(err)
 	}
 	second := waitDone(comparison.ID)
-	if second.State != "published" || second.Request.ParentImportID != first.Result.ImportID || second.Result == nil {
+	if second.State != "published" || second.Request.ParentImportID != "" || second.Result == nil || second.Result.Parsed != 2 || second.Result.Detections != 1 {
 		t.Fatalf("comparison: %+v", second)
 	}
-	if _, err := m.publish(context.Background(), comparison.ID); err == nil {
+	repeated, err := m.rewriteRule("login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest := waitDone(repeated.ID); latest.State != "published" || latest.Result.ImportID != second.Result.ImportID {
+		t.Fatalf("repeat: %+v", latest)
+	}
+	if _, ok := m.get(comparison.ID); ok {
+		t.Fatal("previous comparison was not replaced")
+	}
+	changed, err := m.rewriteRule("login", configservice.Document{Rules: []configservice.Rule{{
+		ID: "login", Enabled: true, LogSource: "web", PathRegex: "^/login$",
+		Window: "10s", Threshold: 3, GroupBy: "ip",
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest := waitDone(changed.ID); latest.State != "published" || latest.Result == nil || latest.Result.Parsed != 2 || latest.Result.Detections != 0 {
+		t.Fatalf("recalculation with saved threshold: %+v", latest)
+	}
+	if _, err := m.publish(context.Background(), changed.ID); err == nil {
 		t.Fatal("comparison published")
 	}
 	if _, err := os.Stat(filepath.Join(root, "live.sqlite")); !os.IsNotExist(err) {
@@ -211,7 +241,7 @@ func TestHistoryRewriteStatusExplainsMissingArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !status.Configured || status.Rules["login"].Ready || !strings.Contains(status.Rules["login"].Reason, "нет завершённого") {
+	if !status.Configured || status.Rules["login"].Ready || !strings.Contains(status.Rules["login"].Reason, "не найдены архивные ротации") {
 		t.Fatalf("missing archive status = %#v", status)
 	}
 }

@@ -14,27 +14,30 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/it-nsk/antiddos/internal/config"
+	"github.com/it-nsk/antiddos/internal/configservice"
 	"github.com/it-nsk/antiddos/internal/history"
 )
 
 type HistoryJobRequest struct {
-	SourceID       string `json:"source_id"`
-	Directory      string `json:"directory"`
-	NameRegex      string `json:"name_regex"`
-	Order          string `json:"order"`
-	Timezone       string `json:"timezone,omitempty"`
-	SyslogYear     int    `json:"syslog_year,omitempty"`
-	From           string `json:"from,omitempty"`
-	To             string `json:"to,omitempty"`
-	AllowMalformed int64  `json:"allow_malformed,omitempty"`
-	Publish        bool   `json:"publish,omitempty"`
-	ComparisonRule string `json:"comparison_rule,omitempty"`
-	ParentImportID string `json:"parent_import_id,omitempty"`
+	SourceID        string `json:"source_id"`
+	Directory       string `json:"directory"`
+	NameRegex       string `json:"name_regex"`
+	Order           string `json:"order"`
+	Timezone        string `json:"timezone,omitempty"`
+	SyslogYear      int    `json:"syslog_year,omitempty"`
+	From            string `json:"from,omitempty"`
+	To              string `json:"to,omitempty"`
+	AllowMalformed  int64  `json:"allow_malformed,omitempty"`
+	Publish         bool   `json:"publish,omitempty"`
+	ComparisonRule  string `json:"comparison_rule,omitempty"`
+	SnapshotCurrent bool   `json:"snapshot_current,omitempty"`
+	ParentImportID  string `json:"parent_import_id,omitempty"`
 }
 
 type HistoryJob struct {
@@ -242,26 +245,31 @@ func (m *historyJobs) list() []HistoryJob {
 	return result
 }
 
-func (m *historyJobs) rewriteStatus() (HistoryRewriteStatus, error) {
+func (m *historyJobs) rewriteStatus(documents ...configservice.Document) (HistoryRewriteStatus, error) {
 	cfg, err := config.Load(m.configPath)
 	if err != nil {
 		return HistoryRewriteStatus{}, err
 	}
-	jobs := m.list()
 	status := HistoryRewriteStatus{Configured: true, Rules: make(map[string]HistoryRuleRewriteStatus, len(cfg.Engine.Rules))}
-	for _, rule := range cfg.Engine.Rules {
-		ready := false
-		for _, job := range jobs {
-			if job.State == "published" && job.Result != nil && job.Request.SourceID == rule.LogSource && job.Request.ComparisonRule == "" {
-				ready = true
-				break
+	bySource := make(map[string]HistoryRuleRewriteStatus)
+	rules := cfg.Engine.Rules
+	if len(documents) != 0 {
+		rules = nil
+		for _, rule := range documents[0].Rules {
+			rules = append(rules, config.RuleConfig{ID: rule.ID, LogSource: rule.LogSource})
+		}
+	}
+	for _, rule := range rules {
+		availability, ok := bySource[rule.LogSource]
+		if !ok {
+			_, err := m.ruleArchiveRequest(cfg, rule.LogSource)
+			availability.Ready = err == nil
+			if err != nil {
+				availability.Reason = err.Error()
 			}
+			bySource[rule.LogSource] = availability
 		}
-		if ready {
-			status.Rules[rule.ID] = HistoryRuleRewriteStatus{Ready: true}
-			continue
-		}
-		status.Rules[rule.ID] = HistoryRuleRewriteStatus{Reason: fmt.Sprintf("Для источника %q нет завершённого архивного анализа.", rule.LogSource)}
+		status.Rules[rule.ID] = availability
 	}
 	return status, nil
 }
@@ -275,7 +283,7 @@ func (m *historyJobs) get(id string) (HistoryJob, bool) {
 	return *job, true
 }
 
-func (m *historyJobs) start(request HistoryJobRequest) (HistoryJob, error) {
+func (m *historyJobs) start(request HistoryJobRequest, engineOverride ...config.EngineConfig) (HistoryJob, error) {
 	if request.SourceID == "" || request.Directory == "" || request.NameRegex == "" {
 		return HistoryJob{}, fmt.Errorf("source_id, directory, and name_regex are required")
 	}
@@ -315,17 +323,43 @@ func (m *historyJobs) start(request HistoryJobRequest) (HistoryJob, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel[id] = cancel
-	go m.run(ctx, id)
+	go m.run(ctx, id, engineOverride)
 	return *job, nil
 }
 
-func (m *historyJobs) rewriteRule(ruleID string) (HistoryJob, error) {
+func (m *historyJobs) rewriteRule(ruleID string, documents ...configservice.Document) (HistoryJob, error) {
 	if ruleID == "" {
 		return HistoryJob{}, fmt.Errorf("rule ID is required")
 	}
 	cfg, err := config.Load(m.configPath)
 	if err != nil {
 		return HistoryJob{}, err
+	}
+	if len(documents) != 0 {
+		doc := documents[0]
+		for _, rule := range doc.Rules {
+			if rule.ID != ruleID {
+				continue
+			}
+			window, err := time.ParseDuration(rule.Window)
+			if err != nil {
+				return HistoryJob{}, err
+			}
+			request, err := m.ruleArchiveRequest(cfg, rule.LogSource)
+			if err != nil {
+				return HistoryJob{}, err
+			}
+			request.ComparisonRule = ruleID
+			selected := config.RuleConfig{
+				ID: rule.ID, Enabled: rule.Enabled, ExplicitlyDisabled: !rule.Enabled,
+				Type: rule.Type, LogSource: rule.LogSource, PathRegex: rule.PathRegex,
+				QueryRegex: rule.QueryRegex, Statuses: rule.Statuses, Methods: rule.Methods,
+				UniqueBy: rule.UniqueBy, Window: window, Threshold: rule.Threshold,
+				GroupBy: rule.GroupBy, IgnoreIPs: rule.IgnoreIPs,
+			}
+			return m.start(request, config.EngineConfig{Rules: []config.RuleConfig{selected}, IgnoreIPs: doc.IgnoreIPs})
+		}
+		return HistoryJob{}, fmt.Errorf("Правило %q отсутствует в сохранённой конфигурации.", ruleID)
 	}
 	var sourceID string
 	for _, rule := range cfg.Engine.Rules {
@@ -337,21 +371,62 @@ func (m *historyJobs) rewriteRule(ruleID string) (HistoryJob, error) {
 	if sourceID == "" {
 		return HistoryJob{}, fmt.Errorf("configured rule %q not found", ruleID)
 	}
-	m.mu.RLock()
-	var latest *HistoryJob
-	for _, job := range m.jobs {
-		if job.State == "published" && job.Result != nil && job.Request.SourceID == sourceID && job.Request.ComparisonRule == "" && (latest == nil || job.CreatedAt.After(latest.CreatedAt)) {
-			copy := *job
-			latest = &copy
-		}
+	request, err := m.ruleArchiveRequest(cfg, sourceID)
+	if err != nil {
+		return HistoryJob{}, err
 	}
-	m.mu.RUnlock()
-	if latest == nil {
-		return HistoryJob{}, fmt.Errorf("no completed archive job for rule source %q", sourceID)
-	}
-	request := latest.Request
-	request.ComparisonRule, request.ParentImportID, request.Publish = ruleID, latest.Result.ImportID, false
+	request.ComparisonRule = ruleID
 	return m.start(request)
+}
+
+func (m *historyJobs) ruleArchiveRequest(cfg config.Config, sourceID string) (HistoryJobRequest, error) {
+	for _, source := range cfg.LogSources {
+		if source.ID != sourceID {
+			continue
+		}
+		directory := filepath.Dir(source.Path)
+		if err := history.ValidateAllowedDirectory(directory, m.roots); err != nil {
+			return HistoryJobRequest{}, fmt.Errorf("Каталог архивов источника %q недоступен: %w", sourceID, err)
+		}
+		pattern := regexp.MustCompile("^" + regexp.QuoteMeta(filepath.Base(source.Path)) + `\.[0-9]+(\.gz)?$`)
+		entries, err := os.ReadDir(directory)
+		if err != nil {
+			return HistoryJobRequest{}, fmt.Errorf("Не удалось прочитать каталог архивов: %w", err)
+		}
+		found := false
+		for _, entry := range entries {
+			if pattern.MatchString(entry.Name()) {
+				if err := checkHistoryInput(filepath.Join(directory, entry.Name())); err != nil {
+					return HistoryJobRequest{}, fmt.Errorf("Архив %q недоступен: %w", entry.Name(), err)
+				}
+				found = true
+			}
+		}
+		if !found {
+			return HistoryJobRequest{}, fmt.Errorf("Для источника %q не найдены архивные ротации.", sourceID)
+		}
+		if err := checkHistoryInput(source.Path); err != nil {
+			return HistoryJobRequest{}, fmt.Errorf("Не удалось открыть текущий лог для снимка: %w", err)
+		}
+		return HistoryJobRequest{SourceID: sourceID, Directory: directory, NameRegex: pattern.String(), SnapshotCurrent: true}, nil
+	}
+	return HistoryJobRequest{}, fmt.Errorf("Источник %q отсутствует в конфигурации.", sourceID)
+}
+
+func checkHistoryInput(filename string) error {
+	file, err := os.OpenFile(filename, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("ожидался обычный файл")
+	}
+	return nil
 }
 
 func (m *historyJobs) preview(ctx context.Context, request HistoryJobRequest) (HistoryPreview, error) {
@@ -479,7 +554,7 @@ func (m *historyJobs) publishResult(ctx context.Context, name, importID string) 
 	}
 	return history.PublishToDatabase(ctx, resultPath, cfg.DatabasePath, importID)
 }
-func (m *historyJobs) run(ctx context.Context, id string) {
+func (m *historyJobs) run(ctx context.Context, id string, engineOverride []config.EngineConfig) {
 	m.mu.Lock()
 	job := m.jobs[id]
 	now := time.Now().UTC()
@@ -504,6 +579,22 @@ func (m *historyJobs) run(ctx context.Context, id string) {
 	var cfg config.Config
 	if err == nil {
 		cfg, err = config.Load(m.configPath)
+	}
+	if len(engineOverride) != 0 {
+		cfg.Engine = engineOverride[0]
+	}
+	var snapshotPath string
+	if err == nil && request.SnapshotCurrent && request.ComparisonRule != "" {
+		var currentRequest HistoryJobRequest
+		currentRequest, err = m.ruleArchiveRequest(cfg, request.SourceID)
+		for _, source := range cfg.LogSources {
+			if source.ID == request.SourceID {
+				snapshotPath = source.Path
+				if err == nil && (currentRequest.Directory != request.Directory || currentRequest.NameRegex != request.NameRegex) {
+					err = fmt.Errorf("путь источника изменился после запуска пересчёта")
+				}
+			}
+		}
 	}
 	var location *time.Location
 	if err == nil && request.Timezone != "" {
@@ -541,7 +632,21 @@ func (m *historyJobs) run(ctx context.Context, id string) {
 			err = previewErr
 		}
 		if err == nil {
-			result, err = history.Import(ctx, history.ImportOptions{Config: cfg, SourceID: request.SourceID, Directory: request.Directory, AllowedRoots: m.roots, NameRegex: request.NameRegex, OutputPath: output, Order: request.Order, Location: location, SyslogYear: request.SyslogYear, MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30, MaxLineBytes: 1 << 20, SortMemoryBytes: 256 << 20, MaxSortBytes: preview.EstimatedBytes, PreflightBytes: preview.EstimatedBytes, TempDirectory: m.workDir, AllowMalformed: request.AllowMalformed, From: from, To: to, ComparisonRule: request.ComparisonRule, ParentImportID: request.ParentImportID, Progress: func(progress history.ImportProgress) {
+			for _, file := range preview.Files {
+				if file.Error != "" {
+					err = fmt.Errorf("Не удалось прочитать архив %q: %s", file.Name, file.Error)
+					break
+				}
+			}
+		}
+		if err == nil {
+			maxSortBytes, preflightBytes := preview.EstimatedBytes, preview.EstimatedBytes
+			if snapshotPath != "" {
+				// The bounded live snapshot can add data beyond the archive preview.
+				maxSortBytes, preflightBytes = 800<<30, preview.EstimatedBytes
+				request.AllowMalformed = preview.Malformed
+			}
+			result, err = history.Import(ctx, history.ImportOptions{CurrentSnapshotPath: snapshotPath, Config: cfg, SourceID: request.SourceID, Directory: request.Directory, AllowedRoots: m.roots, NameRegex: request.NameRegex, OutputPath: output, Order: request.Order, Location: location, SyslogYear: request.SyslogYear, MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30, MaxLineBytes: 1 << 20, SortMemoryBytes: 256 << 20, MaxSortBytes: maxSortBytes, PreflightBytes: preflightBytes, TempDirectory: m.workDir, AllowMalformed: request.AllowMalformed, From: from, To: to, ComparisonRule: request.ComparisonRule, ParentImportID: request.ParentImportID, Progress: func(progress history.ImportProgress) {
 				m.mu.Lock()
 				if current := m.jobs[id]; current != nil {
 					current.Progress = progress
@@ -575,5 +680,23 @@ func (m *historyJobs) run(ctx context.Context, id string) {
 	job.State = "published"
 	job.Result = &result
 	job.LivePublished = false
-	_ = m.persistLocked()
+	replaced := make(map[string]*HistoryJob)
+	if request.ComparisonRule != "" {
+		for oldID, old := range m.jobs {
+			if oldID != id && old.State == "published" && old.Request.SourceID == request.SourceID && old.Request.ComparisonRule == request.ComparisonRule {
+				replaced[oldID] = old
+				delete(m.jobs, oldID)
+			}
+		}
+	}
+	if err := m.persistLocked(); err != nil {
+		for oldID, old := range replaced {
+			m.jobs[oldID] = old
+		}
+		job.State, job.Error, job.Result = "failed", err.Error(), nil
+		return
+	}
+	for _, old := range replaced {
+		_ = os.Remove(old.OutputPath)
+	}
 }

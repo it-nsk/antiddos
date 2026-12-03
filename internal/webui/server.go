@@ -246,7 +246,12 @@ func (s *Server) historyRewriteStatus(w http.ResponseWriter, r *http.Request, _ 
 		writeJSON(w, http.StatusOK, HistoryRewriteStatus{Reason: "Исторический анализ не настроен администратором.", Rules: map[string]HistoryRuleRewriteStatus{}})
 		return
 	}
-	status, err := s.history.rewriteStatus()
+	state, err := s.backend.Config(r.Context())
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable, "Не удалось прочитать сохранённую конфигурацию правил.")
+		return
+	}
+	status, err := s.history.rewriteStatus(state.Config)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return
@@ -361,6 +366,10 @@ func (s *Server) historyStart(w http.ResponseWriter, r *http.Request, _ webauth.
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if request.SnapshotCurrent || request.ComparisonRule != "" || request.ParentImportID != "" {
+		fail(w, http.StatusBadRequest, "Use the rule recalculation endpoint for comparison jobs")
+		return
+	}
 	job, err := s.history.start(request)
 	if err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
@@ -433,7 +442,12 @@ func (s *Server) historyRewriteRule(w http.ResponseWriter, r *http.Request, _ we
 		fail(w, http.StatusNotFound, "Historical jobs are disabled")
 		return
 	}
-	job, err := s.history.rewriteRule(r.PathValue("id"))
+	state, err := s.backend.Config(r.Context())
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable, "Не удалось прочитать сохранённую конфигурацию правил.")
+		return
+	}
+	job, err := s.history.rewriteRule(r.PathValue("id"), state.Config)
 	if err != nil {
 		fail(w, http.StatusConflict, err.Error())
 		return

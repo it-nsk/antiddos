@@ -115,14 +115,30 @@ function initRules(samples, sourceList) {
         cell.className = 'text-end text-nowrap';
         const edit = iconButton('pencil', 'Редактировать ' + rule.id, 'btn-outline-secondary');
         edit.addEventListener('click', () => open(rule));
-        const availability = historyStatus.rules?.[rule.id] || {ready: false, reason: historyStatus.configured ? 'Для этого правила нет завершённого архивного анализа.' : historyStatus.reason};
-        const history = iconButton('clock-history', availability.ready ? 'Пересчитать правило по последнему архиву логов.' : availability.reason, 'btn-outline-secondary');
+        const availability = historyStatus.rules?.[rule.id] || {ready: false, reason: historyStatus.configured ? 'Для этого правила не удалось определить доступность архивов.' : historyStatus.reason};
+        const history = iconButton('clock-history', availability.ready ? 'Пересчитать правило по архивам и снимку текущего лога.' : availability.reason, 'btn-outline-secondary');
         history.disabled = !availability.ready;
         history.addEventListener('click', async () => {
           try {
-            await requestAPI('history/rules/' + encodeURIComponent(rule.id) + '/rewrite', 'POST', {});
-            get('status').textContent = 'Пересчёт правила «' + rule.id + '» запущен. Результат появится в историческом анализе.';
+            history.disabled = true;
+            let job = await requestAPI('history/rules/' + encodeURIComponent(rule.id) + '/rewrite', 'POST', {});
+            const status = get('status');
+            while (job.state === 'queued' || job.state === 'running') {
+              status.textContent = 'Пересчёт «' + rule.id + '»: ' +
+                (job.progress.stage || 'ожидание') + ' · распознано ' + job.progress.parsed;
+              await new Promise(resolve => setTimeout(resolve, 1000));
+              const jobs = await requestAPI('history/jobs');
+              job = jobs.find(current => current.id === job.id);
+              if (!job) throw new Error('Задача пересчёта больше недоступна.');
+            }
+            if (!job.result) throw new Error(job.error || 'Пересчёт завершился без результата.');
+            const result = job.result;
+            status.textContent = 'Пересчёт «' + rule.id + '» · источник ' + job.request.source_id +
+              ' · период ' + result.first_event + ' — ' + result.last_event +
+              ' · строк: ' + result.lines + ' · распознано: ' + result.parsed +
+              ' · некорректных: ' + result.malformed + ' · срабатываний: ' + result.detections;
           } catch (error) { get('status').textContent = error.message; }
+          finally { history.disabled = false; }
         });
         const remove = iconButton('trash', 'Удалить ' + rule.id, 'btn-outline-danger');
         remove.addEventListener('click', () => {
