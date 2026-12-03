@@ -818,6 +818,71 @@ if ((install_web)); then
     echo "      Web enabled: rule and whitelist edits are isolated behind the daemon API"
 fi
 
+prepare_automatic_history_access() {
+    local exec_start
+    exec_start="$(systemctl show antiddos-web.service -p ExecStart --value)" ||
+        fail "cannot read the web service command"
+    if [[ "$exec_start" =~ [[:space:]]--history-(config|root|output-dir)([[:space:]]|=) ]]; then
+        return
+    fi
+    ensure_dependencies python3 setfacl
+    # Grant read access only to configured logs and their numeric rotations.
+    # Leave operator-managed or symlinked directories under their owner's control.
+    python3 - "$config_path" "$configured_log" "$web_user" "$service_user" <<'PYTHON'
+import json
+import os
+import pathlib
+import re
+import stat
+import subprocess
+import sys
+
+config, effective_log, web_user, daemon_user = sys.argv[1:]
+with open(config, encoding="utf-8") as file:
+    cfg = json.load(file)
+sources = cfg.get("log_sources") or {}
+paths = [effective_log or cfg.get("log_file")] if not sources else [
+    source if isinstance(source, str) else source.get("path") or next(iter(source.get("paths") or []), None)
+    for source in sources.values()
+]
+
+def access(user, flag, path):
+    return subprocess.run(["runuser", "-u", user, "--", "test", flag, str(path)]).returncode == 0
+
+def grant(path, mode):
+    subprocess.run(["setfacl", "-m", f"u:{web_user}:{mode}", "--", str(path)], check=True)
+
+for raw in set(filter(None, paths)):
+    path = pathlib.Path(raw)
+    if not path.is_absolute():
+        continue
+    directory = path.parent
+    try:
+        if directory.resolve(strict=True) != directory:
+            continue
+        ancestors = [*reversed(directory.parents), directory]
+        metadata = [p.stat() for p in ancestors]
+        if any(s.st_uid != 0 or s.st_mode & 0o022 for s in metadata):
+            continue
+        if not access(daemon_user, "-r", directory):
+            continue
+        for parent in ancestors:
+            if not access(web_user, "-x", parent):
+                grant(parent, "--x" if parent != directory else "r-x")
+        if not access(web_user, "-r", directory):
+            grant(directory, "r-x")
+        rotation = re.compile(re.escape(path.name) + r"\.[0-9]+(?:\.gz)?")
+        for entry in directory.iterdir():
+            if entry != path and not rotation.fullmatch(entry.name):
+                continue
+            info = entry.lstat()
+            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and access(daemon_user, "-r", entry) and not access(web_user, "-r", entry):
+                grant(entry, "r--")
+    except (OSError, subprocess.CalledProcessError) as error:
+        print(f"WARNING: could not prepare archive access for {path}: {error}", file=sys.stderr)
+PYTHON
+}
+
 prepare_web_history_work() {
     local exec_start work_dir resolved
     exec_start="$(systemctl show antiddos-web.service -p ExecStart --value)" ||
@@ -858,6 +923,7 @@ echo "[5/7] Reloading systemd"
 systemctl daemon-reload
 if ((install_web)); then
     prepare_web_history_work
+    prepare_automatic_history_access
 fi
 
 if ((migrate_from_nftables)); then

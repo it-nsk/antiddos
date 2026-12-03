@@ -17,7 +17,7 @@ import (
 )
 
 func webCommand(ctx context.Context, args []string, logger *slog.Logger, out io.Writer) error {
-	var o webui.Options
+	o := webui.Options{HistoryAuto: os.Getenv("ANTIDDOS_WEB_HISTORY_AUTO") == "1"}
 	flags := flag.NewFlagSet("web", flag.ContinueOnError)
 	flags.SetOutput(out)
 	flags.StringVar(&o.UsersDB, "users-db", webauth.DefaultPath, "web users and sessions SQLite database")

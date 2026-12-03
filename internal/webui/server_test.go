@@ -323,3 +323,79 @@ func TestLoginRememberCookie(t *testing.T) {
 		}
 	}
 }
+
+func TestAutomaticRuleRecalculationWithoutPriorAnalysis(t *testing.T) {
+	for _, source := range []string{"default", "website"} {
+		t.Run(source, func(t *testing.T) {
+			base := fixtureServer(t)
+			backend := base.backend.(*testBackend)
+			dir := t.TempDir()
+			logPath := filepath.Join(dir, "access.log")
+			document := map[string]any{
+				"engine": map[string]any{"rules": []map[string]any{{
+					"id": "homepage", "log_source": source, "path_regex": "^/$",
+					"window": "5s", "threshold": 2, "group_by": "ip",
+				}}},
+			}
+			if source == "default" {
+				document["log_file"] = logPath
+			} else {
+				document["log_sources"] = map[string]string{source: logPath, "other": filepath.Join(dir, "other.log")}
+				engine := document["engine"].(map[string]any)
+				engine["rules"] = append(engine["rules"].([]map[string]any), map[string]any{
+					"id": "other-rule", "log_source": "other", "path_regex": "^/$",
+					"window": "5s", "threshold": 2, "group_by": "ip",
+				})
+			}
+			raw, err := json.Marshal(document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(backend.config.Path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			line := []byte("192.0.2.1 - - [01/Jan/2024:00:00:05 +0000] \"GET / HTTP/1.1\" 200 1 \"-\" \"test\"\n")
+			for _, name := range []string{logPath, logPath + ".1"} {
+				if err := os.WriteFile(name, line, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s, err := New(Options{Listen: "127.0.0.1:8080", Origin: base.origin.String(),
+				UsersDB: filepath.Join(dir, "users.sqlite"), HistoryAuto: true},
+				base.auth, backend, base.logger)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := backend.Config(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			admin, session := loginAs(t, s, "admin")
+			if len(s.history.list()) != 0 {
+				t.Fatal("expected an empty history")
+			}
+			w := request(s, "GET", "/api/history/rewrite-status", "", admin, "", "")
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"homepage":{"ready":true}`) {
+				t.Fatalf("status: %d %s", w.Code, w.Body.String())
+			}
+			w = request(s, "POST", "/api/history/rules/homepage/rewrite", "{}", admin, session.CSRF, s.origin.String())
+			if w.Code != http.StatusAccepted {
+				t.Fatalf("start: %d %s", w.Code, w.Body.String())
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			for time.Now().Before(deadline) {
+				job := s.history.list()[0]
+				switch job.State {
+				case "published":
+					if job.Result == nil || job.Result.Parsed != 2 || job.Result.Detections != 1 || job.LivePublished {
+						t.Fatalf("unexpected result: %+v", job)
+					}
+					return
+				case "failed", "cancelled":
+					t.Fatalf("recalculation failed: %+v", job)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			t.Fatal("recalculation did not complete")
+		})
+	}
+}

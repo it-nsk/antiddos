@@ -8,6 +8,7 @@ Type=simple
 User=antiddos-web
 Group=antiddos-web
 SupplementaryGroups=antiddos
+Environment=ANTIDDOS_WEB_HISTORY_AUTO=1
 Environment=ANTIDDOS_WEB_LISTEN=127.0.0.1:8080
 Environment=ANTIDDOS_WEB_ORIGIN=http://127.0.0.1:8080
 EnvironmentFile=-/etc/default/antiddos-web

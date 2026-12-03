@@ -37,7 +37,7 @@ const cookieName = "antiddos_session"
 type Options struct {
 	Listen, Origin, UsersDB, DaemonSocket, HistoryConfig, HistoryOutputDir, HistoryWorkDir string
 	HistoryRoots                                                                           []string
-	HistoryPublish                                                                         bool
+	HistoryPublish, HistoryAuto                                                            bool
 	HistoryNice, HistoryIOPriority                                                         int
 }
 
@@ -95,6 +95,12 @@ func New(o Options, auth *webauth.Store, backend Backend, logger *slog.Logger) (
 	origin, _ := url.Parse(o.Origin)
 	if o.HistoryConfig != "" && o.HistoryWorkDir == "" {
 		return nil, fmt.Errorf("managed history requires --history-work-dir")
+	}
+	if o.HistoryAuto && o.HistoryConfig == "" && o.HistoryOutputDir == "" && len(o.HistoryRoots) == 0 {
+		stateDir := filepath.Dir(o.UsersDB)
+		o.HistoryOutputDir = filepath.Join(stateDir, "history", "results")
+		o.HistoryWorkDir = filepath.Join(stateDir, "history", "work")
+		o.HistoryPublish = false
 	}
 	jobs, err := newHistoryJobs(o.HistoryConfig, o.HistoryOutputDir, o.HistoryRoots, o.HistoryPublish)
 	if err != nil {

@@ -103,6 +103,7 @@ type historyJobs struct {
 	configPath, outputDir, workDir string
 	roots                          []string
 	publishAllowed                 bool
+	auto                           bool
 	nice, ioPriority               int
 	mu                             sync.RWMutex
 	jobs                           map[string]*HistoryJob
@@ -112,13 +113,14 @@ type historyJobs struct {
 const historyJobsStateFile = "history-jobs.json"
 
 func newHistoryJobs(configPath, outputDir string, roots []string, publish ...bool) (*historyJobs, error) {
+	auto := configPath == "" && outputDir != "" && len(roots) == 0
 	if configPath == "" && outputDir == "" && len(roots) == 0 {
 		return nil, nil
 	}
-	if configPath == "" || outputDir == "" || len(roots) == 0 {
+	if !auto && (configPath == "" || outputDir == "" || len(roots) == 0) {
 		return nil, fmt.Errorf("managed history requires history config, output directory, and at least one history root")
 	}
-	if !filepath.IsAbs(configPath) || !filepath.IsAbs(outputDir) {
+	if (!auto && !filepath.IsAbs(configPath)) || !filepath.IsAbs(outputDir) {
 		return nil, fmt.Errorf("history config, output directory, and roots must be absolute")
 	}
 	if err := os.MkdirAll(outputDir, 0o700); err != nil {
@@ -144,7 +146,7 @@ func newHistoryJobs(configPath, outputDir string, roots []string, publish ...boo
 	if err != nil || resolvedWork != workDir {
 		return nil, fmt.Errorf("history work directory must not traverse symlinks: %v", err)
 	}
-	m := &historyJobs{configPath: configPath, outputDir: cleanOutput, workDir: workDir, roots: append([]string(nil), roots...), publishAllowed: publishAllowed, jobs: map[string]*HistoryJob{}, cancel: map[string]context.CancelFunc{}}
+	m := &historyJobs{auto: auto, configPath: configPath, outputDir: cleanOutput, workDir: workDir, roots: append([]string(nil), roots...), publishAllowed: publishAllowed, jobs: map[string]*HistoryJob{}, cancel: map[string]context.CancelFunc{}}
 	if err := m.load(); err != nil {
 		return nil, err
 	}
@@ -168,7 +170,7 @@ func (m *historyJobs) load() error {
 	changed := false
 	for i := range jobs {
 		job := jobs[i]
-		if !validHistoryJobID(job.ID) || expectedHistoryOutputPath(m.outputDir, job.ID) != job.OutputPath || history.ValidateAllowedDirectory(job.Request.Directory, m.roots) != nil {
+		if !validHistoryJobID(job.ID) || expectedHistoryOutputPath(m.outputDir, job.ID) != job.OutputPath || (!m.auto && history.ValidateAllowedDirectory(job.Request.Directory, m.roots) != nil) || (m.auto && (!job.Request.SnapshotCurrent || job.Request.ComparisonRule == "")) {
 			continue
 		}
 		if job.State == "queued" || job.State == "running" {
@@ -245,8 +247,33 @@ func (m *historyJobs) list() []HistoryJob {
 	return result
 }
 
+func (m *historyJobs) rewriteConfig(documents []configservice.Document) (config.Config, error) {
+	if !m.auto {
+		return config.Load(m.configPath)
+	}
+	if len(documents) == 0 {
+		return config.Config{}, fmt.Errorf("saved log sources are unavailable")
+	}
+	var cfg config.Config
+	for _, source := range documents[0].Sources {
+		cfg.LogSources = append(cfg.LogSources, config.LogSourceConfig{
+			ID: source.ID, Path: source.Path, Format: source.Format, LogFormat: source.LogFormat,
+		})
+	}
+	return cfg, nil
+}
+
+func (m *historyJobs) archiveRoots(directory string) []string {
+	if m.auto {
+		// In automatic mode this directory comes only from the daemon's saved
+		// source, never from a browser supplied archive request.
+		return []string{directory}
+	}
+	return m.roots
+}
+
 func (m *historyJobs) rewriteStatus(documents ...configservice.Document) (HistoryRewriteStatus, error) {
-	cfg, err := config.Load(m.configPath)
+	cfg, err := m.rewriteConfig(documents)
 	if err != nil {
 		return HistoryRewriteStatus{}, err
 	}
@@ -283,7 +310,7 @@ func (m *historyJobs) get(id string) (HistoryJob, bool) {
 	return *job, true
 }
 
-func (m *historyJobs) start(request HistoryJobRequest, engineOverride ...config.EngineConfig) (HistoryJob, error) {
+func (m *historyJobs) start(request HistoryJobRequest, configuration ...config.Config) (HistoryJob, error) {
 	if request.SourceID == "" || request.Directory == "" || request.NameRegex == "" {
 		return HistoryJob{}, fmt.Errorf("source_id, directory, and name_regex are required")
 	}
@@ -299,7 +326,10 @@ func (m *historyJobs) start(request HistoryJobRequest, engineOverride ...config.
 	if request.Publish {
 		return HistoryJob{}, fmt.Errorf("publish is a separate explicit action after import")
 	}
-	if err := history.ValidateAllowedDirectory(request.Directory, m.roots); err != nil {
+	if m.auto && (len(configuration) != 1 || request.ComparisonRule == "" || !request.SnapshotCurrent) {
+		return HistoryJob{}, fmt.Errorf("use the rule recalculation endpoint for automatic history")
+	}
+	if err := history.ValidateAllowedDirectory(request.Directory, m.archiveRoots(request.Directory)); err != nil {
 		return HistoryJob{}, err
 	}
 	m.mu.Lock()
@@ -323,7 +353,7 @@ func (m *historyJobs) start(request HistoryJobRequest, engineOverride ...config.
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel[id] = cancel
-	go m.run(ctx, id, engineOverride)
+	go m.run(ctx, id, configuration)
 	return *job, nil
 }
 
@@ -331,7 +361,7 @@ func (m *historyJobs) rewriteRule(ruleID string, documents ...configservice.Docu
 	if ruleID == "" {
 		return HistoryJob{}, fmt.Errorf("rule ID is required")
 	}
-	cfg, err := config.Load(m.configPath)
+	cfg, err := m.rewriteConfig(documents)
 	if err != nil {
 		return HistoryJob{}, err
 	}
@@ -357,7 +387,8 @@ func (m *historyJobs) rewriteRule(ruleID string, documents ...configservice.Docu
 				UniqueBy: rule.UniqueBy, Window: window, Threshold: rule.Threshold,
 				GroupBy: rule.GroupBy, IgnoreIPs: rule.IgnoreIPs,
 			}
-			return m.start(request, config.EngineConfig{Rules: []config.RuleConfig{selected}, IgnoreIPs: doc.IgnoreIPs})
+			cfg.Engine = config.EngineConfig{Rules: []config.RuleConfig{selected}, IgnoreIPs: doc.IgnoreIPs}
+			return m.start(request, cfg)
 		}
 		return HistoryJob{}, fmt.Errorf("Правило %q отсутствует в сохранённой конфигурации.", ruleID)
 	}
@@ -385,7 +416,7 @@ func (m *historyJobs) ruleArchiveRequest(cfg config.Config, sourceID string) (Hi
 			continue
 		}
 		directory := filepath.Dir(source.Path)
-		if err := history.ValidateAllowedDirectory(directory, m.roots); err != nil {
+		if err := history.ValidateAllowedDirectory(directory, m.archiveRoots(directory)); err != nil {
 			return HistoryJobRequest{}, fmt.Errorf("Каталог архивов источника %q недоступен: %w", sourceID, err)
 		}
 		pattern := regexp.MustCompile("^" + regexp.QuoteMeta(filepath.Base(source.Path)) + `\.[0-9]+(\.gz)?$`)
@@ -430,19 +461,27 @@ func checkHistoryInput(filename string) error {
 }
 
 func (m *historyJobs) preview(ctx context.Context, request HistoryJobRequest) (HistoryPreview, error) {
+	if m.auto {
+		return HistoryPreview{}, fmt.Errorf("automatic history accepts only configured rule sources")
+	}
+	cfg, err := config.Load(m.configPath)
+	if err != nil {
+		return HistoryPreview{}, err
+	}
+	return m.previewConfig(ctx, request, cfg)
+}
+
+func (m *historyJobs) previewConfig(ctx context.Context, request HistoryJobRequest, cfg config.Config) (HistoryPreview, error) {
 	if request.SourceID == "" || request.Directory == "" || request.NameRegex == "" {
 		return HistoryPreview{}, fmt.Errorf("source_id, directory, and name_regex are required")
 	}
 	if request.Order == "" {
 		request.Order = history.OrderNatural
 	}
-	if err := history.ValidateAllowedDirectory(request.Directory, m.roots); err != nil {
+	if err := history.ValidateAllowedDirectory(request.Directory, m.archiveRoots(request.Directory)); err != nil {
 		return HistoryPreview{}, err
 	}
-	cfg, err := config.Load(m.configPath)
-	if err != nil {
-		return HistoryPreview{}, err
-	}
+	var err error
 	var source *config.LogSourceConfig
 	for i := range cfg.LogSources {
 		if cfg.LogSources[i].ID == request.SourceID {
@@ -460,7 +499,7 @@ func (m *historyJobs) preview(ctx context.Context, request HistoryJobRequest) (H
 			return HistoryPreview{}, fmt.Errorf("load timezone: %w", err)
 		}
 	}
-	report, err := history.Preview(ctx, history.PreviewOptions{Directory: request.Directory, AllowedRoots: m.roots, NameRegex: request.NameRegex, Format: source.Format, LogFormat: source.LogFormat, Order: request.Order, Location: location, SyslogYear: request.SyslogYear, MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30, MaxLineBytes: 1 << 20})
+	report, err := history.Preview(ctx, history.PreviewOptions{Directory: request.Directory, AllowedRoots: m.archiveRoots(request.Directory), NameRegex: request.NameRegex, Format: source.Format, LogFormat: source.LogFormat, Order: request.Order, Location: location, SyslogYear: request.SyslogYear, MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30, MaxLineBytes: 1 << 20})
 	if err != nil {
 		return HistoryPreview{}, err
 	}
@@ -554,7 +593,7 @@ func (m *historyJobs) publishResult(ctx context.Context, name, importID string) 
 	}
 	return history.PublishToDatabase(ctx, resultPath, cfg.DatabasePath, importID)
 }
-func (m *historyJobs) run(ctx context.Context, id string, engineOverride []config.EngineConfig) {
+func (m *historyJobs) run(ctx context.Context, id string, configuration []config.Config) {
 	m.mu.Lock()
 	job := m.jobs[id]
 	now := time.Now().UTC()
@@ -577,11 +616,10 @@ func (m *historyJobs) run(ctx context.Context, id string, engineOverride []confi
 	m.mu.Unlock()
 	err := applyHistoryPriority(m.nice, m.ioPriority)
 	var cfg config.Config
-	if err == nil {
+	if len(configuration) != 0 {
+		cfg = configuration[0]
+	} else if err == nil {
 		cfg, err = config.Load(m.configPath)
-	}
-	if len(engineOverride) != 0 {
-		cfg.Engine = engineOverride[0]
 	}
 	var snapshotPath string
 	if err == nil && request.SnapshotCurrent && request.ComparisonRule != "" {
@@ -627,7 +665,7 @@ func (m *historyJobs) run(ctx context.Context, id string, engineOverride []confi
 		}
 	}
 	if err == nil {
-		preview, previewErr := m.preview(ctx, request)
+		preview, previewErr := m.previewConfig(ctx, request, cfg)
 		if previewErr != nil {
 			err = previewErr
 		}
@@ -646,7 +684,7 @@ func (m *historyJobs) run(ctx context.Context, id string, engineOverride []confi
 				maxSortBytes, preflightBytes = 800<<30, preview.EstimatedBytes
 				request.AllowMalformed = preview.Malformed
 			}
-			result, err = history.Import(ctx, history.ImportOptions{CurrentSnapshotPath: snapshotPath, Config: cfg, SourceID: request.SourceID, Directory: request.Directory, AllowedRoots: m.roots, NameRegex: request.NameRegex, OutputPath: output, Order: request.Order, Location: location, SyslogYear: request.SyslogYear, MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30, MaxLineBytes: 1 << 20, SortMemoryBytes: 256 << 20, MaxSortBytes: maxSortBytes, PreflightBytes: preflightBytes, TempDirectory: m.workDir, AllowMalformed: request.AllowMalformed, From: from, To: to, ComparisonRule: request.ComparisonRule, ParentImportID: request.ParentImportID, Progress: func(progress history.ImportProgress) {
+			result, err = history.Import(ctx, history.ImportOptions{CurrentSnapshotPath: snapshotPath, Config: cfg, SourceID: request.SourceID, Directory: request.Directory, AllowedRoots: m.archiveRoots(request.Directory), NameRegex: request.NameRegex, OutputPath: output, Order: request.Order, Location: location, SyslogYear: request.SyslogYear, MaxFiles: 1000, MaxInputBytes: 100 << 30, MaxExpandedBytes: 200 << 30, MaxLineBytes: 1 << 20, SortMemoryBytes: 256 << 20, MaxSortBytes: maxSortBytes, PreflightBytes: preflightBytes, TempDirectory: m.workDir, AllowMalformed: request.AllowMalformed, From: from, To: to, ComparisonRule: request.ComparisonRule, ParentImportID: request.ParentImportID, Progress: func(progress history.ImportProgress) {
 				m.mu.Lock()
 				if current := m.jobs[id]; current != nil {
 					current.Progress = progress
