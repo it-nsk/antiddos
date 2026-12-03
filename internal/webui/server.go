@@ -54,15 +54,16 @@ type Backend interface {
 }
 
 type Server struct {
-	auth       *webauth.Store
-	backend    Backend
-	logger     *slog.Logger
-	origin     *url.URL
-	mux        http.Handler
-	loginSlots chan struct{}
-	mu         sync.Mutex
-	attempts   map[string]attempt
-	history    *historyJobs
+	auth         *webauth.Store
+	backend      Backend
+	logger       *slog.Logger
+	origin       *url.URL
+	mux          http.Handler
+	loginSlots   chan struct{}
+	mu           sync.Mutex
+	attempts     map[string]attempt
+	history      *historyJobs
+	historyError error
 }
 type attempt struct {
 	count int
@@ -93,38 +94,11 @@ func New(o Options, auth *webauth.Store, backend Backend, logger *slog.Logger) (
 		return nil, err
 	}
 	origin, _ := url.Parse(o.Origin)
-	if o.HistoryConfig != "" && o.HistoryWorkDir == "" {
-		return nil, fmt.Errorf("managed history requires --history-work-dir")
+	jobs, historyErr := configureHistory(o, logger)
+	if historyErr != nil {
+		logger.Warn("historical analysis unavailable", "error", historyErr)
 	}
-	if o.HistoryAuto && o.HistoryConfig == "" && o.HistoryOutputDir == "" && len(o.HistoryRoots) == 0 {
-		stateDir := filepath.Dir(o.UsersDB)
-		o.HistoryOutputDir = filepath.Join(stateDir, "history", "results")
-		o.HistoryWorkDir = filepath.Join(stateDir, "history", "work")
-		o.HistoryPublish = false
-	}
-	jobs, err := newHistoryJobs(o.HistoryConfig, o.HistoryOutputDir, o.HistoryRoots, o.HistoryPublish)
-	if err != nil {
-		return nil, err
-	}
-	if jobs != nil {
-		workDir := filepath.Clean(o.HistoryWorkDir)
-		if !filepath.IsAbs(workDir) {
-			return nil, fmt.Errorf("history work directory must be absolute")
-		}
-		if err := os.MkdirAll(workDir, 0o700); err != nil {
-			return nil, err
-		}
-		resolved, err := filepath.EvalSymlinks(workDir)
-		if err != nil || resolved != workDir {
-			return nil, fmt.Errorf("history work directory must not traverse symlinks: %v", err)
-		}
-		if err := checkHistoryWorkDirectory(workDir); err != nil {
-			return nil, err
-		}
-		jobs.workDir = workDir
-		jobs.nice, jobs.ioPriority = o.HistoryNice, o.HistoryIOPriority
-	}
-	s := &Server{auth: auth, backend: backend, logger: logger, origin: origin, loginSlots: make(chan struct{}, 2), attempts: map[string]attempt{}, history: jobs}
+	s := &Server{auth: auth, backend: backend, logger: logger, origin: origin, loginSlots: make(chan struct{}, 2), attempts: map[string]attempt{}, history: jobs, historyError: historyErr}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("GET /api/session", s.protected(false, func(w http.ResponseWriter, r *http.Request, v webauth.Session) { writeJSON(w, 200, v) }))
@@ -252,7 +226,11 @@ func (s *Server) historyList(w http.ResponseWriter, _ *http.Request, _ webauth.S
 
 func (s *Server) historyRewriteStatus(w http.ResponseWriter, r *http.Request, _ webauth.Session) {
 	if s.history == nil {
-		writeJSON(w, http.StatusOK, HistoryRewriteStatus{Reason: "Исторический анализ не настроен администратором.", Rules: map[string]HistoryRuleRewriteStatus{}})
+		reason := "Исторический анализ не настроен администратором."
+		if s.historyError != nil {
+			reason = "Не удалось подготовить исторический анализ: " + s.historyError.Error()
+		}
+		writeJSON(w, http.StatusOK, HistoryRewriteStatus{Reason: reason, Rules: map[string]HistoryRuleRewriteStatus{}})
 		return
 	}
 	state, err := s.backend.Config(r.Context())
@@ -772,6 +750,58 @@ func Serve(ctx context.Context, o Options, logger *slog.Logger) error {
 		<-done
 		return err
 	}
+}
+
+func configureHistory(o Options, logger *slog.Logger) (*historyJobs, error) {
+	if o.HistoryConfig != "" && o.HistoryWorkDir == "" {
+		return nil, fmt.Errorf("managed history requires --history-work-dir")
+	}
+	stateDir := filepath.Dir(o.UsersDB)
+	privateWorkDir := filepath.Join(stateDir, "history", "work")
+	if o.HistoryAuto && o.HistoryConfig == "" && o.HistoryOutputDir == "" && len(o.HistoryRoots) == 0 {
+		o.HistoryOutputDir = filepath.Join(stateDir, "history", "results")
+		o.HistoryWorkDir = privateWorkDir
+		o.HistoryPublish = false
+	}
+	jobs, err := newHistoryJobs(o.HistoryConfig, o.HistoryOutputDir, o.HistoryRoots, o.HistoryPublish)
+	if err != nil || jobs == nil {
+		return jobs, err
+	}
+	if err := checkHistoryWorkDirectory(jobs.outputDir); err != nil {
+		return nil, fmt.Errorf("history results: %w", err)
+	}
+
+	workDir := filepath.Clean(o.HistoryWorkDir)
+	if err := prepareHistoryWorkDirectory(workDir); err != nil {
+		if !filepath.IsAbs(stateDir) || workDir == privateWorkDir {
+			return nil, err
+		}
+		if fallbackErr := prepareHistoryWorkDirectory(privateWorkDir); fallbackErr != nil {
+			return nil, fmt.Errorf("configured and private history work directories are unavailable: %w", errors.Join(err, fallbackErr))
+		}
+		logger.Warn("using the web service state directory for historical work", "configured", workDir, "work", privateWorkDir, "error", err)
+		workDir = privateWorkDir
+	}
+	jobs.workDir = workDir
+	jobs.nice, jobs.ioPriority = o.HistoryNice, o.HistoryIOPriority
+	return jobs, nil
+}
+
+func prepareHistoryWorkDirectory(workDir string) error {
+	if !filepath.IsAbs(workDir) {
+		return fmt.Errorf("history work directory must be absolute")
+	}
+	if err := os.MkdirAll(workDir, 0o700); err != nil {
+		return err
+	}
+	resolved, err := filepath.EvalSymlinks(workDir)
+	if err != nil {
+		return err
+	}
+	if resolved != workDir {
+		return fmt.Errorf("history work directory %q must not traverse symlinks", workDir)
+	}
+	return checkHistoryWorkDirectory(workDir)
 }
 
 func checkHistoryWorkDirectory(directory string) error {

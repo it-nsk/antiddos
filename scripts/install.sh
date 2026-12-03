@@ -503,7 +503,7 @@ if [[ "$release_version" != "latest" ]]; then
 fi
 
 for command in sha256sum install mktemp getent groupadd useradd usermod \
-    chown chmod systemctl journalctl sed head tail stat dirname mv rm awk realpath \
+    chown chmod systemctl journalctl sed head tail stat dirname mv rm awk \
     sleep uname date; do
     command -v "$command" >/dev/null || fail "install the package providing '$command' and rerun the installer"
 done
@@ -906,46 +906,85 @@ for raw in set(filter(None, paths)):
 PYTHON
 }
 
-prepare_web_history_work() {
-    local exec_start work_dir resolved
+prepare_web_history_directories() {
+    local exec_start flag pattern path
+    local -a directories=()
     exec_start="$(systemctl show antiddos-web.service -p ExecStart --value)" ||
         fail "cannot read the web service command"
-    # systemctl renders the configured argv here. Handle literal paths and
-    # leave other argument forms to the web service's startup validation.
-    local work_pattern='[[:space:]]--history-work-dir([[:space:]]+|=)(/[A-Za-z0-9._/-]+)[[:space:]]'
-    if [[ ! "$exec_start" =~ $work_pattern ]]; then
+    for flag in work-dir output-dir; do
+        pattern="[[:space:]]--history-$flag([[:space:]]+|=)(/[A-Za-z0-9._/-]+)[[:space:]]"
+        if [[ "$exec_start" =~ $pattern ]]; then
+            path="${BASH_REMATCH[2]}"
+            if ! runuser -u "$web_user" -- test -w "$path" ||
+                ! runuser -u "$web_user" -- test -x "$path"; then
+                directories+=("$path")
+            fi
+        fi
+    done
+    if ((${#directories[@]} == 0)); then
         return
     fi
-    work_dir="${BASH_REMATCH[2]}"
-    resolved="$(realpath -m -- "$work_dir")" ||
-        fail "cannot resolve history work directory: $work_dir"
-    # This installer owns the conventional history work directory. Other
-    # absolute paths can refer to unrelated service data.
-    if [[ "$work_dir" != /var/lib/antiddos-history/work || "$resolved" != "$work_dir" ]]; then
-        return
-    fi
-    if runuser -u "$web_user" -- test -w "$work_dir" &&
-        runuser -u "$web_user" -- test -x "$work_dir"; then
-        return
-    fi
-    if [[ -d "$work_dir" ]]; then
-        # Transfer only the directory entry, never its contents.
-        (cd -P -- "$work_dir" && [[ "$PWD" == "$work_dir" ]] &&
-            chown --from=root:root "$web_user:$web_group" -- .) ||
-            fail "cannot prepare history work directory: $work_dir"
-    else
-        install -d -o "$web_user" -g "$web_group" -m 0700 -- "$work_dir" ||
-            fail "cannot create history work directory: $work_dir"
-    fi
-    runuser -u "$web_user" -- test -w "$work_dir" &&
-        runuser -u "$web_user" -- test -x "$work_dir" ||
-        fail "web service cannot write to history work directory: $work_dir"
+    ensure_dependencies python3 setfacl
+    python3 - "$service_user" "$web_user" "${directories[@]}" <<'PYTHON'
+import contextlib
+import os
+import pathlib
+import pwd
+import subprocess
+import sys
+
+service_user, web_user, *directories = sys.argv[1:]
+service_uids = {pwd.getpwnam(user).pw_uid for user in (service_user, web_user)}
+trusted_uids = {0, *service_uids}
+flags = os.O_DIRECTORY | os.O_NOFOLLOW
+
+def grant(fd, mode):
+    subprocess.run(
+        ["setfacl", "-m", f"u:{web_user}:{mode}", "--", f"/proc/self/fd/{fd}"],
+        pass_fds=(fd,), check=True,
+    )
+
+def prepare(directory):
+    if not directory.is_absolute() or ".." in directory.parts or len(directory.parts) < 3:
+        raise ValueError("expected an absolute, dedicated directory")
+    with contextlib.ExitStack() as opened:
+        fd = os.open("/", flags)
+        opened.callback(os.close, fd)
+        ancestors = []
+        current = pathlib.Path("/")
+        for component in directory.parts[1:]:
+            current /= component
+            fd = os.open(component, flags, dir_fd=fd)
+            opened.callback(os.close, fd)
+            metadata = os.fstat(fd)
+            if metadata.st_uid not in trusted_uids or metadata.st_mode & 0o002:
+                raise ValueError(f"{current} has an untrusted owner or is writable by everyone")
+            if current != directory:
+                ancestors.append((current, fd))
+        metadata = os.fstat(fd)
+        # Service-owned storage can be anywhere. For root-owned storage,
+        # only grant write access within the system's application state tree.
+        if metadata.st_uid not in service_uids and (
+            pathlib.Path("/var/lib") not in directory.parents or metadata.st_mode & 0o007
+        ):
+            raise ValueError("root-owned directories must be private application state under /var/lib")
+        for ancestor, ancestor_fd in ancestors:
+            if subprocess.run(["runuser", "-u", web_user, "--", "test", "-x", str(ancestor)]).returncode:
+                grant(ancestor_fd, "--x")
+        grant(fd, "rwx")
+
+for raw in set(directories):
+    try:
+        prepare(pathlib.Path(raw))
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        print(f"WARNING: could not prepare web historical directory {raw}: {error}", file=sys.stderr)
+PYTHON
 }
 
 echo "[5/7] Reloading systemd"
 systemctl daemon-reload
 if ((install_web)); then
-    prepare_web_history_work
+    prepare_web_history_directories
     prepare_automatic_history_access
 fi
 

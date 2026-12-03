@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -399,6 +400,47 @@ func TestAutomaticRuleRecalculationWithoutPriorAnalysis(t *testing.T) {
 				time.Sleep(10 * time.Millisecond)
 			}
 			t.Fatal("recalculation did not complete")
+		})
+	}
+}
+
+func TestManagedHistoryWorkFailureKeepsPanelAvailable(t *testing.T) {
+	for _, fallback := range []bool{false, true} {
+		t.Run(fmt.Sprint("fallback=", fallback), func(t *testing.T) {
+			base := fixtureServer(t)
+			dir := t.TempDir()
+			blocked := filepath.Join(dir, "blocked")
+			if err := os.WriteFile(blocked, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			usersPath := filepath.Join(dir, "users.sqlite")
+			if !fallback {
+				usersPath = filepath.Join(blocked, "users.sqlite")
+			}
+			s, err := New(Options{Listen: "127.0.0.1:8080", Origin: base.origin.String(),
+				UsersDB: usersPath, HistoryConfig: filepath.Join(dir, "snapshot.json"),
+				HistoryRoots: []string{dir}, HistoryOutputDir: filepath.Join(dir, "results"),
+				HistoryWorkDir: filepath.Join(blocked, "work")}, base.auth, base.backend, base.logger)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fallback {
+				if s.history == nil || s.history.workDir != filepath.Join(dir, "history", "work") {
+					t.Fatalf("private history work directory not selected: %v", s.historyError)
+				}
+			} else if s.history != nil || s.historyError == nil {
+				t.Fatal("expected historical analysis disabled with an explanation")
+			}
+			admin, _ := loginAs(t, s, "admin")
+			if w := request(s, "GET", "/api/session", "", admin, "", ""); w.Code != http.StatusOK {
+				t.Fatalf("panel session unavailable: %d %s", w.Code, w.Body.String())
+			}
+			if !fallback {
+				w := request(s, "GET", "/api/history/rewrite-status", "", admin, "", "")
+				if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Не удалось подготовить исторический анализ") {
+					t.Fatalf("missing explanation: %d %s", w.Code, w.Body.String())
+				}
+			}
 		})
 	}
 }
