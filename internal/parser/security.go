@@ -16,8 +16,9 @@ var (
 	nginxErrorIPRE    = regexp.MustCompile(`client: ([0-9a-fA-F:.]+)`)
 	sshTimeRE         = regexp.MustCompile(`^([A-Z][a-z]{2})\s+([ 0-9][0-9])\s+([0-9]{2}:[0-9]{2}:[0-9]{2})`)
 	securityISOTimeRE = regexp.MustCompile(`^([0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+)`)
-	sshIPRE           = regexp.MustCompile(`\bfrom ([0-9a-fA-F:.]+)\b`)
-	sshRhostIPRE      = regexp.MustCompile(`\brhost=([0-9a-fA-F:.]+)\b`)
+	sshProgramRE      = regexp.MustCompile(`^[ \t]+(?:\S+[ \t]+)?sshd(?:-session|-auth)?(?:\[[0-9]+\])?:[ \t]*`)
+	sshIPRE           = regexp.MustCompile(`\bfrom ([0-9a-fA-F:.]+)(?:\s|$)`)
+	sshRhostIPRE      = regexp.MustCompile(`\brhost=([0-9a-fA-F:.]+)(?:\s|$)`)
 	netfilterIPRE     = regexp.MustCompile(`\bSRC=([0-9a-fA-F:.]+)\b`)
 	netfilterPortRE   = regexp.MustCompile(`\bDPT=([0-9]{1,5})\b`)
 	netfilterProtoRE  = regexp.MustCompile(`\bPROTO=([A-Za-z0-9]+)\b`)
@@ -56,11 +57,43 @@ type syslogSSHDParser struct {
 	year     int
 }
 
+// HasSyslogTimestamp accepts the timestamp formats supported by the security parsers.
+func HasSyslogTimestamp(line string) bool {
+	_, err := parseSecuritySyslogTimestamp(line, nil, 0)
+	return err == nil
+}
+
+func openSSHSyslogMessage(line string) (string, bool) {
+	header := securityISOTimeRE.FindStringIndex(line)
+	if header == nil {
+		header = sshTimeRE.FindStringIndex(line)
+	}
+	if header == nil {
+		return "", false
+	}
+	rest := line[header[1]:]
+	program := sshProgramRE.FindStringIndex(rest)
+	if program == nil {
+		return "", false
+	}
+	return rest[program[1]:], true
+}
+
+// IsOpenSSHSyslogRecord recognizes OpenSSH records regardless of their outcome.
+func IsOpenSSHSyslogRecord(line string) bool {
+	_, ok := openSSHSyslogMessage(line)
+	return ok && HasSyslogTimestamp(line)
+}
+
 func (parser syslogSSHDParser) Parse(line string) (request.Event, error) {
-	lower := strings.ToLower(line)
-	ipMatch := sshIPRE.FindStringSubmatch(line)
+	message, ok := openSSHSyslogMessage(line)
+	if !ok {
+		return request.Event{}, fmt.Errorf("%w: expected an OpenSSH syslog record", ErrIgnored)
+	}
+	lower := strings.ToLower(message)
+	ipMatch := sshIPRE.FindStringSubmatch(message)
 	if ipMatch == nil && strings.Contains(lower, "authentication failure") {
-		ipMatch = sshRhostIPRE.FindStringSubmatch(line)
+		ipMatch = sshRhostIPRE.FindStringSubmatch(message)
 	}
 	path := ""
 	switch {

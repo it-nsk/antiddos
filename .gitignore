@@ -2,6 +2,7 @@
 /antiddos
 /config.local.json
 /PROJECT_CONTEXT.md
+/docs/local/
 
 # Real logs and generated runtime data must remain local.
 *.log
