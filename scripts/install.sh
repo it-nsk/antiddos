@@ -829,6 +829,7 @@ prepare_automatic_history_access() {
     # Grant read access only to configured logs and their numeric rotations.
     # Leave operator-managed or symlinked directories under their owner's control.
     python3 - "$config_path" "$configured_log" "$web_user" <<'PYTHON'
+import contextlib
 import json
 import os
 import pathlib
@@ -846,41 +847,62 @@ paths = [effective_log or cfg.get("log_file")] if not sources else [
     for source in sources.values()
 ]
 
-def access(user, flag, path):
-    return subprocess.run(["runuser", "-u", user, "--", "test", flag, str(path)]).returncode == 0
+def access(flag, path):
+    return subprocess.run(["runuser", "-u", web_user, "--", "test", flag, str(path)]).returncode == 0
 
-def grant(path, mode):
-    subprocess.run(["setfacl", "-m", f"u:{web_user}:{mode}", "--", str(path)], check=True)
+def grant(fd, mode):
+    # Apply the ACL to the opened inode, even if a pathname is replaced.
+    subprocess.run(
+        ["setfacl", "-m", f"u:{web_user}:{mode}", "--", f"/proc/self/fd/{fd}"],
+        pass_fds=(fd,), check=True,
+    )
+
+def prepare(path):
+    if not path.is_absolute() or ".." in path.parts or path.parent == pathlib.Path("/"):
+        return
+    directory = path.parent
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW
+    with contextlib.ExitStack() as opened:
+        fd = os.open("/", flags)
+        opened.callback(os.close, fd)
+        current = pathlib.Path("/")
+        ancestors = [(current, fd)]
+        for component in directory.parts[1:]:
+            fd = os.open(component, flags, dir_fd=fd)
+            opened.callback(os.close, fd)
+            current /= component
+            metadata = os.fstat(fd)
+            if metadata.st_uid != 0 or metadata.st_mode & 0o002:
+                return
+            ancestors.append((current, fd))
+        if os.fstat(fd).st_mode & 0o020:
+            return
+
+        for parent, parent_fd in ancestors:
+            if not access("-x", parent):
+                grant(parent_fd, "--x" if parent != directory else "r-x")
+        if not access("-r", directory):
+            grant(fd, "r-x")
+        rotation = re.compile(re.escape(path.name) + r"\.[0-9]+(?:\.gz)?")
+        for name in os.listdir(fd):
+            if name != path.name and not rotation.fullmatch(name):
+                continue
+            try:
+                entry = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=fd)
+                try:
+                    info = os.fstat(entry)
+                    if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not access("-r", directory / name):
+                        grant(entry, "r--")
+                finally:
+                    os.close(entry)
+            except (OSError, subprocess.CalledProcessError) as error:
+                print(f"WARNING: could not prepare archive access for {directory / name}: {error}", file=sys.stderr)
 
 for raw in set(filter(None, paths)):
-    path = pathlib.Path(raw)
-    if not path.is_absolute():
-        continue
-    directory = path.parent
     try:
-        if directory.resolve(strict=True) != directory:
-            continue
-        ancestors = [*reversed(directory.parents), directory]
-        metadata = [p.stat() for p in ancestors]
-        if any(s.st_uid != 0 or s.st_mode & 0o022 for s in metadata):
-            continue
-        for parent in ancestors:
-            if not access(web_user, "-x", parent):
-                grant(parent, "--x" if parent != directory else "r-x")
-        if not access(web_user, "-r", directory):
-            grant(directory, "r-x")
-        rotation = re.compile(re.escape(path.name) + r"\.[0-9]+(?:\.gz)?")
-        for entry in directory.iterdir():
-            if entry != path and not rotation.fullmatch(entry.name):
-                continue
-            info = entry.lstat()
-            # Files already rotated out of the live reader can have stricter
-            # ownership than its current log. The configured source, trusted
-            # directory and exact rotation name define which files to grant.
-            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not access(web_user, "-r", entry):
-                grant(entry, "r--")
+        prepare(pathlib.Path(raw))
     except (OSError, subprocess.CalledProcessError) as error:
-        print(f"WARNING: could not prepare archive access for {path}: {error}", file=sys.stderr)
+        print(f"WARNING: could not prepare archive access for {raw}: {error}", file=sys.stderr)
 PYTHON
 }
 

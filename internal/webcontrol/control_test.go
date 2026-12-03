@@ -178,3 +178,21 @@ func TestDaemonWebAPIOverUnixSocket(t *testing.T) {
 		t.Fatal("unknown JSON field was accepted")
 	}
 }
+
+func TestConfigStateUsesEffectiveLegacyLogPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"log_file":"/var/log/nginx/access.log"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{
+		Config:          &configservice.Service{Path: path},
+		LogFileOverride: "/srv/logs/site/access.log",
+	}
+	state, err := s.state()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Config.Sources) != 1 || state.Config.Sources[0].Path != s.LogFileOverride {
+		t.Fatalf("effective saved sources = %+v", state.Config.Sources)
+	}
+}

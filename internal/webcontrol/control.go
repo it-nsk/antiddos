@@ -39,14 +39,22 @@ type ConfigState struct {
 }
 
 type Service struct {
-	Config        *configservice.Service
-	Stats         *storage.Reader
-	Status        Status
-	Challenge     *challengeadmin.Client
-	Reconcile     func(context.Context) error
-	Unblock       func(context.Context, netip.Addr) action.Result
-	ManualBlock   func(context.Context, netip.Addr, string, time.Time) action.Result
-	OnConfigSaved func(context.Context, configservice.Document) error
+	Config          *configservice.Service
+	LogFileOverride string
+	Stats           *storage.Reader
+	Status          Status
+	Challenge       *challengeadmin.Client
+	Reconcile       func(context.Context) error
+	Unblock         func(context.Context, netip.Addr) action.Result
+	ManualBlock     func(context.Context, netip.Addr, string, time.Time) action.Result
+	OnConfigSaved   func(context.Context, configservice.Document) error
+}
+
+func (s *Service) effectiveSources(document configservice.Document) configservice.Document {
+	if s.LogFileOverride != "" && len(document.Sources) == 1 && document.Sources[0].ID == "default" {
+		document.Sources[0].Path = s.LogFileOverride
+	}
+	return document
 }
 
 func (s *Service) state() (ConfigState, error) {
@@ -55,7 +63,7 @@ func (s *Service) state() (ConfigState, error) {
 		return ConfigState{}, err
 	}
 	restart := document.Revision != s.Status.ConfigRevision
-	return ConfigState{Config: document, Daemon: s.Status, DaemonAvailable: true, RestartRequired: &restart}, nil
+	return ConfigState{Config: s.effectiveSources(document), Daemon: s.Status, DaemonAvailable: true, RestartRequired: &restart}, nil
 }
 
 func (s *Service) handler() http.Handler {
@@ -149,7 +157,7 @@ func (s *Service) handler() http.Handler {
 			}
 		}
 		restart := true
-		writeJSON(w, http.StatusOK, ConfigState{Config: document, Daemon: s.Status, DaemonAvailable: true, RestartRequired: &restart})
+		writeJSON(w, http.StatusOK, ConfigState{Config: s.effectiveSources(document), Daemon: s.Status, DaemonAvailable: true, RestartRequired: &restart})
 	})
 	mux.HandleFunc("GET /v1/dashboard", func(w http.ResponseWriter, r *http.Request) {
 		from, err1 := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
