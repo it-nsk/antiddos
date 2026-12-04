@@ -2,6 +2,7 @@
   "database_path": "/var/lib/antiddos/antiddos.sqlite",
   "start_position": "end",
   "block_mode": "dry_run",
+  "block_tcp_ports": [80, 443],
   "block_duration": "5m",
   "log_sources": {
     "web_access": {"path": "/var/log/nginx/access.log", "format": "nginx_combined"}

@@ -554,36 +554,38 @@
               <div id="rule-captcha-options" class="mt-3" hidden>
                 <label class="form-label" for="rule-captcha-ttl">TTL прохождения CAPTCHA</label>
                 <select class="form-select" id="rule-captcha-ttl">
-                  <option value="5m">5 минут</option><option value="15m">15 минут</option>
+                  <option value="1m">1 минута</option><option value="5m">5 минут</option><option value="15m">15 минут</option>
                   <option value="30m">30 минут</option><option value="1h">1 час</option>
                   <option value="24h">1 день</option>
                 </select>
-                <p class="form-text mb-0">TTL общий для всех правил CAPTCHA этого soft-block-сайта.</p>
+                <p class="form-text mb-0">Этот TTL действует на всех подключённых CAPTCHA-сайтах.</p>
                 <div class="alert alert-info text-body mt-3 mb-0 small">
-                  <strong>Что выполнить на сервере, чтобы CAPTCHA заработала:</strong>
-                  <ol class="mb-2 mt-2 ps-3">
-                    <li value="0">
-                      Найдите ID сайта в <code>/etc/antiddos/config.json</code>, в
-                      разделе <code>soft_block.sites</code>. В интерфейсе это
-                      блок <strong>Soft-block</strong> на странице правил. Например:
-                      <pre class="mb-0 mt-2"><code>&quot;soft_block&quot;: {
-  &quot;sites&quot;: {
-    &quot;site&quot;: { &quot;hosts&quot;: [&quot;example.com&quot;], &quot;log_sources&quot;: [&quot;web&quot;] }
-  }
-}</code></pre>
-                      Здесь ID сайта — <code>site</code>.
+                  <p class="mb-1" id="rule-captcha-source-hint"></p>
+                  <ol class="mb-1 ps-3" id="rule-captcha-setup" hidden>
+                    <li>
+                      <strong>Найдите домен и подготовьте конфигурацию</strong>
+                      <div id="rule-captcha-domain-fields"><p class="mb-1">Выберите точный домен защищаемого HTTPS-сайта. Список — кандидаты из Nginx; проверьте, что домен относится к выбранному журналу. Если домена нет в списке, введите его вручную.</p>
+                      <select id="rule-captcha-domains" class="form-select form-select-sm mb-2"><option value="">Выберите домен или введите ниже</option></select>
+                      <input id="rule-captcha-host" class="form-control form-control-sm mb-2" placeholder="example.com" autocomplete="off">
+                      <div class="form-check"><input type="checkbox" class="form-check-input" id="rule-captcha-subdomains"><label class="form-check-label" for="rule-captcha-subdomains">Также защищать все поддомены этого домена</label></div>
+                      <p class="mb-1">Мягкая блокировка IP действует на весь выбранный сайт, включая его поддомены. Допуск после CAPTCHA действует только на домене прохождения.</p></div>
+                      <button type="button" class="btn btn-sm btn-primary" id="rule-captcha-prepare">Подготовить конфигурацию</button>
+                      <div id="rule-captcha-extend" class="mt-2" hidden>
+                        <label for="rule-captcha-extend-host" class="form-label">Добавить все поддомены существующего домена</label>
+                        <select id="rule-captcha-extend-host" class="form-select form-select-sm mb-2"></select>
+                        <button type="button" class="btn btn-sm btn-outline-primary" id="rule-captcha-extend-button">Включить поддомены</button>
+                        <p class="mb-1">Блокировка IP действует на весь сайт. Допуск действует только на домене прохождения CAPTCHA. Потребуется подключить обновлённые Nginx-файлы.</p>
+                      </div>
+                      <p id="rule-captcha-prepare-status" class="mt-2 mb-0" role="status"></p>
                     </li>
                     <li>
-                      <code>sudo /usr/local/bin/antiddos nginx-snippet --config /etc/antiddos/config.json --site &lt;site_id&gt; --output /etc/nginx/snippets/antiddos-&lt;site_id&gt; --write</code>
-                    </li>
-                    <li>Откройте <code>/etc/nginx/snippets/antiddos-&lt;site_id&gt;/README.txt</code> и подключите указанные там include в Nginx; затем добавьте worker Nginx в группу <code>antiddos-check</code>.</li>
-                    <li>
-                      <code>sudo nginx -t &amp;&amp; sudo systemctl restart nginx antiddos antiddos-challenge</code>
+                      <strong>Подключите Nginx</strong>
+                      <p class="mb-1">После подготовки выполните команды по очереди. Строки для вставки и места указаны в комментариях ниже. При нескольких подходящих server или location сначала определите нужные: ошибочный выбор может затронуть другие сайты.</p>
+                      <div class="mt-1 mb-2" id="rule-captcha-command"></div>
+                      После успешной проверки обновите страницу и сохраните правило CAPTCHA.
                     </li>
                   </ol>
-                  Проверить подключение:
-                  <code>sudo /usr/local/bin/antiddos soft-block doctor --config /etc/antiddos/config.json --site &lt;site_id&gt;</code>.
-                  <a href="https://github.com/it-nsk/antiddos#soft-block-captcha-setup" target="_blank" rel="noreferrer">Документация</a>.
+                  <a id="rule-captcha-setup-link" href="https://github.com/it-nsk/antiddos#soft-block-captcha-setup" target="_blank" rel="noreferrer">Инструкция для сервера</a>
                 </div>
               </div>
             </div>

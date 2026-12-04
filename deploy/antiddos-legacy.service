@@ -9,6 +9,7 @@ Type=simple
 # access to the web-control socket for the antiddos-web account.
 User=root
 Group=antiddos
+Environment=ANTIDDOS_AUTO_APPLY=1
 Environment=ANTIDDOS_CONFIG=/etc/antiddos/config.json
 Environment=ANTIDDOS_LEGACY_SYSTEMD=1
 EnvironmentFile=-/etc/default/antiddos

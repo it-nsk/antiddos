@@ -3,8 +3,13 @@
 
 import argparse
 import fnmatch
+import grp
 import json
 import os
+import pwd
+import shutil
+import stat
+import tempfile
 import re
 import shlex
 import subprocess
@@ -33,6 +38,7 @@ class Directive:
     words: list
     raw_words: list
     children: list = None
+    block_start: int = 0
 
 
 def config_files(dump):
@@ -91,7 +97,7 @@ def parse_file(path, contents):
                 raise ValueError(f"{path}:{line}: missing directive")
             values = [unquote(word) for word in words]
             children = [] if separator == "{" else None
-            blocks[-1].append(Directive(values, words, children))
+            blocks[-1].append(Directive(values, words, children, token.end() if children is not None else 0))
             if children is not None:
                 blocks.append(children)
             words = []
@@ -252,6 +258,455 @@ def inventory(contents, prefix, access_default, error_default):
     }
 
 
+CAPTCHA_SOURCE = "nginx_captcha"
+CAPTCHA_LOG = Path("/var/log/nginx/antiddos-captcha/quickstart.log")
+CAPTCHA_FORMAT = '$remote_addr [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $antiddos_response_origin'
+
+
+def one(items, name):
+    matches = [directive for directive in items if directive.words[0] == name]
+    if len(matches) != 1:
+        raise ValueError(f"automatic CAPTCHA expects exactly one {name} directive")
+    return matches[0]
+
+
+def check_context(items):
+    unsafe = {"add_header", "add_header_inherit", "auth_request", "auth_basic",
+              "error_page", "satisfy", "allow", "deny", "include", "log_subrequest"}
+    for directive in items:
+        if directive.words[0] in unsafe:
+            raise ValueError(f"automatic CAPTCHA cannot preserve {directive.words[0]} in the selected context")
+
+
+def captcha_locations(contents):
+    root_path = next(iter(contents))
+    files = {path: parse_file(path, body) for path, body in contents.items()}
+    root = files[root_path]
+    http = one(root, "http")
+    http_items = list(expanded(http.children, files, os.path.dirname(root_path), ()))
+    check_context(http_items)
+
+    servers = []
+    for path, directives in files.items():
+        candidates = http.children if path == root_path else directives
+        for server in candidates:
+            if server.words == ["server"] and server in http_items and any(
+                item.words[0] == "listen" and "ssl" in item.words[1:]
+                for item in server.children
+            ):
+                servers.append((path, server))
+    if len(servers) != 1:
+        raise ValueError("automatic CAPTCHA expects one directly declared HTTPS virtual host")
+    site_path, server = servers[0]
+    check_context(server.children)
+    hosts = one(server.children, "server_name").words[1:]
+    if len(hosts) != 1 or not re.fullmatch(HOSTNAME, hosts[0]) or "." not in hosts[0]:
+        raise ValueError("automatic CAPTCHA expects an exact HTTPS hostname")
+    location = one(server.children, "location")
+    check_context(location.children)
+    if location.words != ["location", "/"] or any(
+        item.children is not None for item in location.children
+    ):
+        raise ValueError("automatic CAPTCHA expects one plain location /")
+    one(location.children, "proxy_pass")
+    if any(item.words[0] == "proxy_intercept_errors" for item in location.children):
+        raise ValueError("automatic CAPTCHA cannot merge proxy_intercept_errors")
+    # Adding a server access_log shadows inherited http logs. Copy those
+    # directives before adding the dedicated log and keep explicit location logs.
+    http_logs = [item for item in http_items if item.words[0] == "access_log"]
+    server_logs = [item for item in server.children if item.words[0] == "access_log"]
+    location_logs = [item for item in location.children if item.words[0] == "access_log"]
+    if not (server_logs or http_logs):
+        raise ValueError("automatic CAPTCHA needs explicit, enabled access logging")
+    logs = server_logs + http_logs + location_logs
+    if any(item.words[1] in {"off", str(CAPTCHA_LOG)} for item in logs):
+        raise ValueError("automatic CAPTCHA expects enabled logs and an unused dedicated log")
+    return root_path, http, site_path, server, location, hosts[0], http_logs if not server_logs else []
+
+
+def active_https_servers(contents, hostname):
+    """Find directly declared HTTPS vhosts in the *active* nginx -T dump.
+
+    Return all matches: selecting the first match can edit the wrong website.
+    Includes inside a server need a full context-aware analysis and are rejected.
+    """
+    if not re.fullmatch(HOSTNAME, hostname):
+        raise ValueError("expected an exact hostname")
+    root_path = next(iter(contents))
+    files = {path: parse_file(path, body) for path, body in contents.items()}
+    http = one(files[root_path], "http")
+    active = list(expanded(http.children, files, os.path.dirname(root_path), ()))
+    matches = []
+    for path, directives in files.items():
+        candidates = http.children if path == root_path else directives
+        for server in candidates:
+            if server.words != ["server"] or not any(server is item for item in active):
+                continue
+            names = [name.lower().rstrip(".") for item in server.children
+                     if item.words[0] == "server_name" for name in item.words[1:]]
+            if hostname not in names:
+                continue
+            if any(item.words[0] == "listen" and "ssl" in item.words[1:] for item in server.children):
+                matches.append((path, server))
+    return matches
+
+
+def plan_existing_site(contents, hostname, snippets, site_id, source_id, log_path):
+    """Prepare insertions for a directly declared, unambiguous HTTPS site.
+
+    This function is deliberately read-only. Unsupported contexts must fail
+    before a caller is allowed to write any configuration files.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", site_id) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", source_id):
+        raise ValueError("invalid site or source ID")
+    if not str(log_path).startswith("/") or any(c in str(log_path) for c in '\n\r"\\'):
+        raise ValueError("unsafe CAPTCHA log path")
+    matches = active_https_servers(contents, hostname)
+    if len(matches) != 1:
+        raise ValueError(f"expected exactly one active HTTPS server for {hostname}, found {len(matches)}")
+    site_path, server = matches[0]
+    server_include = str(snippets / "server-context.conf")
+    check_context([item for item in server.children
+                   if item.words != ["include", server_include]])
+    root_path = next(iter(contents))
+    files = {path: parse_file(path, body) for path, body in contents.items()}
+    http = one(files[root_path], "http")
+    http_items = list(expanded(http.children, files, os.path.dirname(root_path), ()))
+    check_context(http_items)
+    inherited = ([d for d in server.children if d.words[0] == "access_log"]
+                 or [d for d in http_items if d.words[0] == "access_log"])
+    locations = [item for item in server.children if item.words[0] == "location" and item.children is not None]
+    if not locations:
+        raise ValueError("no directly declared application locations")
+    edits = defaultdict(list)
+    for name in ("http-shared.conf", "http-site.conf"):
+        include = str(snippets / name)
+        if name == "http-shared.conf" and any(
+            item.words == ["map", "$sent_http_x_antiddos_response_origin", "$antiddos_response_origin"]
+            for item in http_items
+        ):
+            continue
+        if not any(d.words == ["include", include] for d in http.children):
+            edits[root_path].append((http.block_start, f'\n    include "{include}";'))
+    if not any(item.words == ["include", server_include] for item in server.children):
+        edits[site_path].append((server.block_start, f"\n    include {server_include};"))
+    variable = ''.join(f'_{ord(c):02x}' if c in '_-' else c for c in site_id)
+    access = f'access_log "{log_path}" antiddos_{site_id}_{source_id} if=$antiddos_{variable}_host;'
+    selected = 0
+    for location in locations:
+        if any(item.words[0] == "location" for item in location.children):
+            raise ValueError(f"nested location requires a context-aware connection plan: {site_path}")
+        if any(item.words[0] in {"grpc_pass", "return"} for item in location.children):
+            continue
+        upstream = [d.words[0] for d in location.children if d.words[0] in
+                    {"proxy_pass", "fastcgi_pass", "uwsgi_pass", "scgi_pass", "memcached_pass"}]
+        inherited_root = any(item.words[0] == "root" for item in server.children)
+        if not upstream and not inherited_root and not any(d.words[0] in {"root", "alias", "try_files"} for d in location.children):
+            continue
+        if len(upstream) > 1:
+            raise ValueError("location has ambiguous upstreams")
+        # A new access_log overrides inherited logging. Until inherited logs
+        # are resolved, refuse to alter locations without their own log.
+        local_logs = [d for d in location.children if d.words[0] == "access_log"]
+        if not (local_logs or inherited) or any(d.words[1] == "off" for d in (local_logs or inherited)):
+            raise ValueError("cannot safely preserve existing access_log")
+        preserved = "" if local_logs else "".join(
+            "\n        " + " ".join(d.raw_words) + ";" for d in inherited
+        )
+        kind = {"proxy_pass": "proxy", "fastcgi_pass": "fastcgi"}.get(
+            upstream[0] if upstream else "", "http")
+        location_include = str(snippets / f"{kind}-location.conf")
+        for item in location.children:
+            if item.words[0] in {"uwsgi_intercept_errors", "scgi_intercept_errors"} and item.words[1:] == ["on"]:
+                raise ValueError(f"cannot preserve application errors with {item.words[0]} on")
+            if item.words[0] in {"auth_request", "auth_basic", "error_page", "satisfy", "allow", "deny", "add_header", "add_header_inherit"}:
+                raise ValueError(f"cannot safely merge {item.words[0]} in application location")
+            if item.words[0] == "include" and item.words[1] not in {"fastcgi_params", location_include}:
+                raise ValueError("cannot safely inspect included application directives")
+        insertion = ""
+        if not any(item.words == ["include", location_include] for item in location.children):
+            insertion += f"\n        include {location_include};"
+        format_name = f"antiddos_{site_id}_{source_id}"
+        existing_log = [item for item in local_logs if item.words[1] == str(log_path)]
+        if existing_log and not all(item.words == ["access_log", str(log_path), format_name,
+                                                   f"if=$antiddos_{variable}_host"] for item in existing_log):
+            raise ValueError("existing CAPTCHA log has incompatible format or condition")
+        if not existing_log:
+            insertion += f"{preserved}\n        {access}"
+        if insertion:
+            edits[site_path].append((location.block_start, insertion))
+        selected += 1
+    if not selected:
+        raise ValueError("no supported proxy or FastCGI application locations")
+    return edits
+
+
+def trusted_path(path):
+    resolved = Path(path).resolve(strict=True)
+    # Nginx configs are often owned by the operator's deployment user (for
+    # example a symlink-free file under an application checkout).  Running
+    # this helper through sudo is still safe when that is the invoking user's
+    # file, provided it is not writable by other users.  Keep every parent
+    # directory root-owned and reject world-writable targets.
+    invoking_uid = int(os.environ.get("SUDO_UID", "-1"))
+    for entry in (resolved, *resolved.parents):
+        metadata = entry.stat()
+        allowed_owner = metadata.st_uid == 0 or (entry == resolved and metadata.st_uid == invoking_uid)
+        if not allowed_owner or metadata.st_mode & 0o002:
+            raise ValueError(f"untrusted setup path: {entry}")
+    return resolved
+
+
+def root_config_file(path):
+    resolved = trusted_path(path)
+    if not resolved.is_file():
+        raise ValueError(f"expected regular Nginx configuration: {resolved}")
+    return resolved
+
+
+def active_config_file(path):
+    """Resolve a file reported by nginx -T and require a regular file.
+
+    Distribution layouts commonly keep /etc/nginx/conf.d entries as symlinks
+    into an application-owned tree. nginx -T is the source of truth here, so
+    root ownership of every parent directory would reject valid installs.
+    """
+    resolved = Path(path).resolve(strict=True)
+    if not resolved.is_file():
+        raise ValueError(f"expected regular active Nginx configuration: {resolved}")
+    return resolved
+
+
+def atomic_text(path, body, original):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
+        stage = Path(output.name)
+        try:
+            os.fchown(output.fileno(), original.st_uid, original.st_gid)
+            os.fchmod(output.fileno(), stat.S_IMODE(original.st_mode))
+            output.write(body.encode("utf-8", "surrogateescape"))
+            output.flush()
+            os.fsync(output.fileno())
+            os.replace(stage, path)
+        finally:
+            stage.unlink(missing_ok=True)
+
+
+def captcha_edits(root_path, http, site_path, server, location, host, inherited_logs, snippets, log_path):
+    edits = defaultdict(list)
+    edits[root_path].append((http.block_start,
+                             f"\n    map $host $antiddos_quickstart_log {{ default 0; {host} 1; }}"
+                             f"\n    include {snippets}/http-shared.conf;\n    include {snippets}/http-site.conf;"))
+    access_log = f"access_log {log_path} antiddos_quickstart_{CAPTCHA_SOURCE} if=$antiddos_quickstart_log;"
+    logs = "".join("\n    " + " ".join(item.raw_words) + ";" for item in inherited_logs)
+    edits[site_path].append((server.block_start, f"{logs}\n    {access_log}"
+                                                 f"\n    include {snippets}/server-context.conf;"))
+    location_log = f"\n        {access_log}" if any(item.words[0] == "access_log" for item in location.children) else ""
+    edits[site_path].append((location.block_start, f"{location_log}\n        include {snippets}/proxy-location.conf;"))
+    return edits
+
+
+def provision_captcha(contents, nginx, config, binary, service_user):
+    root_path, http, site_path, server, location, host, inherited_logs = captcha_locations(contents)
+    worker = one(parse_file(root_path, contents[root_path]), "user").words[1]
+    config_stat = config.stat()
+    if config.is_symlink() or config_stat.st_uid != 0 or not stat.S_ISREG(config_stat.st_mode):
+        raise ValueError("automatic CAPTCHA expects the installer-created LogBan configuration")
+    original_config = config.read_text()
+    document = json.loads(original_config)
+    sources = document.get("log_sources")
+    if not sources or document.get("soft_block") or CAPTCHA_SOURCE in sources:
+        raise ValueError("automatic CAPTCHA needs a fresh named-source configuration")
+    if trusted_path(CAPTCHA_LOG.parent) != CAPTCHA_LOG.parent:
+        raise ValueError("the Nginx log directory must be a real trusted directory")
+    if CAPTCHA_LOG.exists() or CAPTCHA_LOG.is_symlink():
+        raise ValueError("dedicated CAPTCHA log path already exists")
+    document["soft_block"] = {"cookie_ttl": "30m", "sites": {
+        "quickstart": {"hosts": [host], "log_sources": [CAPTCHA_SOURCE]},
+    }}
+    sources[CAPTCHA_SOURCE] = {"path": str(CAPTCHA_LOG), "format": "nginx_custom",
+                               "log_format": CAPTCHA_FORMAT}
+    document["engine"]["rules"].append({
+        "id": "captcha-homepage", "action": "dry_run", "log_source": CAPTCHA_SOURCE,
+        "path_regex": "^/$", "window": "5s", "threshold": 10, "group_by": "ip",
+    })
+    nginx_root = Path("/etc/nginx")
+    if root_config_file(root_path) != nginx_root / "nginx.conf":
+        raise ValueError("automatic CAPTCHA expects /etc/nginx/nginx.conf")
+    snippets = nginx_root / "antiddos-quickstart"
+    edits = captcha_edits(root_path, http, site_path, server, location, host, inherited_logs, snippets, CAPTCHA_LOG)
+    originals = {}
+    replacements = {}
+    for raw_path, insertions in edits.items():
+        path = root_config_file(raw_path)
+        if nginx_root not in path.parents:
+            raise ValueError(f"Nginx vhost is outside {nginx_root}: {path}")
+        body = path.read_bytes().decode("utf-8", "surrogateescape")
+        if body.rstrip("\n") != contents[raw_path].rstrip("\n") or path in originals:
+            raise ValueError(f"Nginx configuration changed during discovery: {path}")
+        originals[path] = (body, path.stat())
+        for offset, text in sorted(insertions, reverse=True):
+            body = body[:offset] + text + body[offset:]
+        replacements[path] = body
+
+    snippets.mkdir(mode=0o700)
+    changed = []
+    config_written = False
+    nginx_restarted = False
+    log_created = False
+    group_added = False
+    try:
+        stage = snippets / "staged.json"
+        stage.write_text(json.dumps(document, indent=2) + "\n")
+        subprocess.run([binary, "nginx-snippet", "--config", str(stage), "--site", "quickstart",
+                        "--output", str(snippets), "--write"], check=True, stdout=subprocess.DEVNULL)
+        stage.unlink()
+        server_snippet = snippets / "server-context.conf"
+        body = server_snippet.read_text()
+        # A default vhost may receive requests with a different Host header.
+        server_snippet.write_text(body.replace("    internal;", f"    internal;\n    if ($host != {host}) {{ return 204; }}", 1))
+        for index, (path, (body, metadata)) in enumerate(originals.items()):
+            backup = snippets / f"nginx-{index}.original"
+            backup.write_bytes(body.encode("utf-8", "surrogateescape"))
+            os.chmod(backup, 0o600)
+            with (snippets / "backup-paths.txt").open("a") as manifest:
+                print(f"{backup.name} {path}", file=manifest)
+            if path.read_bytes() != body.encode("utf-8", "surrogateescape"):
+                raise ValueError(f"Nginx configuration changed during provisioning: {path}")
+            atomic_text(path, replacements[path], metadata)
+            changed.append(path)
+        with CAPTCHA_LOG.open("xb") as output:
+            log_created = True
+            os.fchown(output.fileno(), 0, config_stat.st_gid)
+            os.fchmod(output.fileno(), 0o640)
+        subprocess.run([nginx, "-t"], check=True)
+        for flag in ("-r", "-x"):
+            subprocess.run(["runuser", "-u", service_user, "--", "test", flag, str(CAPTCHA_LOG.parent)], check=True)
+        primary_group = pwd.getpwnam(worker).pw_gid
+        check_group = grp.getgrnam("antiddos-check").gr_gid
+        if check_group not in os.getgrouplist(worker, primary_group):
+            subprocess.run(["usermod", "-a", "-G", "antiddos-check", worker], check=True)
+            group_added = True
+        if config.read_text() != original_config:
+            raise ValueError("LogBan configuration changed during provisioning")
+        atomic_text(config, json.dumps(document, indent=2) + "\n", config_stat)
+        config_written = True
+        nginx_restarted = True
+        subprocess.run(["systemctl", "restart", "nginx.service"], check=True)
+    except (KeyError, OSError, ValueError, subprocess.CalledProcessError):
+        for path in reversed(changed):
+            body, metadata = originals[path]
+            atomic_text(path, body, metadata)
+        if config_written:
+            atomic_text(config, original_config, config_stat)
+        if group_added:
+            subprocess.run(["gpasswd", "-d", worker, "antiddos-check"], check=True, stdout=subprocess.DEVNULL)
+        if nginx_restarted:
+            subprocess.run(["systemctl", "restart", "nginx.service"], check=True)
+        if log_created:
+            CAPTCHA_LOG.unlink()
+        shutil.rmtree(snippets)
+        raise
+    print(f"CAPTCHA prepared for {host}; choose log source {CAPTCHA_SOURCE} in the rules UI.")
+
+def connect_existing(files, command, args):
+    site_id = args.connect_site
+    with open(args.logban_config) as source:
+        document = json.load(source)
+    site = document["soft_block"]["sites"][site_id]
+    hosts = [host for host in site["hosts"] if not host.startswith("*.")]
+    sources = site["log_sources"]
+    if len(hosts) != 1 or len(sources) != 1:
+        raise ValueError("automatic connection requires one base hostname and one log source")
+    snippets = Path(args.snippets)
+    # Upgrades must follow the bundle already referenced by this site's
+    # active server, including older installation directory conventions.
+    matches = active_https_servers(files, hosts[0])
+    if len(matches) == 1:
+        for directive in matches[0][1].children:
+            if directive.words[0] != "include" or len(directive.words) != 2:
+                continue
+            included = directive.words[1]
+            body = files.get(included, "")
+            if Path(included).name == "server-context.conf" and body.startswith(
+                f"# Include inside each matching HTTPS server block for site {site_id}.\n"
+            ):
+                snippets = Path(included).parent
+                break
+    if not re.fullmatch(r"/[A-Za-z0-9_./-]+", str(snippets)):
+        raise ValueError("expected an absolute snippet directory without spaces")
+    edits = plan_existing_site(files, hosts[0], snippets, site_id, sources[0],
+                               document["log_sources"][sources[0]]["path"])
+    changes = {}
+    for raw_path, insertions in edits.items():
+        path = root_config_file(raw_path) if args.apply else active_config_file(raw_path)
+        original = path.read_bytes().decode("utf-8", "surrogateescape")
+        if original.rstrip("\n") != files[raw_path].rstrip("\n") or path in changes:
+            raise ValueError(f"configuration changed during discovery or is aliased: {path}")
+        candidate = original
+        for offset, insertion in sorted(insertions, reverse=True):
+            candidate = candidate[:offset] + insertion + candidate[offset:]
+        changes[path] = (original, candidate, path.stat())
+        print(f"{path}: {len(insertions)} insertion(s)")
+    if not args.apply:
+        return
+    if os.geteuid() != 0:
+        raise ValueError("--apply requires root")
+    trusted_path(snippets.parent)
+    snippets.mkdir(exist_ok=True, mode=0o755)
+    if trusted_path(snippets) != snippets or not snippets.is_dir():
+        raise ValueError("snippet directory must be a trusted directory")
+    with tempfile.TemporaryDirectory(prefix="logban-snippets-") as directory:
+        generated = Path(directory) / "bundle"
+        subprocess.run([args.antiddos or "/usr/local/bin/antiddos", "nginx-snippet",
+                        "--config", args.logban_config, "--site", site_id, "--output",
+                        str(generated), "--write"], check=True)
+        for source in generated.iterdir():
+            path = snippets / source.name
+            candidate = source.read_text().replace(str(generated), str(snippets))
+            if path.exists() or path.is_symlink():
+                if path.is_symlink() or not path.is_file():
+                    raise ValueError(f"expected regular generated file: {path}")
+                original = path.read_text()
+                metadata = path.stat()
+            else:
+                original = None
+                metadata = None
+            changes[path] = (original, candidate, metadata)
+    backup = Path(tempfile.mkdtemp(prefix="logban-nginx-", dir="/var/backups"))
+    write_and_validate(changes, backup, [command[0], "-t", *command[2:]])
+    print("Configuration validated. Reload Nginx to apply it.")
+
+
+def write_and_validate(changes, backup, validation_command):
+    changed = []
+    try:
+        for index, (path, (original, candidate, metadata)) in enumerate(changes.items()):
+            if original is None:
+                with path.open("x", encoding="utf-8") as output:
+                    changed.append(path)
+                    output.write(candidate)
+                    output.flush()
+                    os.fsync(output.fileno())
+                path.chmod(0o644)
+                continue
+            saved = backup / f"{index}.original"
+            saved.write_bytes(original.encode("utf-8", "surrogateescape"))
+            print(f"Backup: {saved} -> {path}", flush=True)
+            if path.is_symlink() or path.read_bytes() != original.encode("utf-8", "surrogateescape"):
+                raise ValueError(f"configuration changed: {path}")
+            atomic_text(path, candidate, metadata)
+            changed.append(path)
+        subprocess.run(validation_command, check=True, capture_output=True, text=True)
+    except BaseException:
+        for path in reversed(changed):
+            original, _, metadata = changes[path]
+            if original is None:
+                path.unlink()
+            else:
+                atomic_text(path, original, metadata)
+        raise
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nginx", default="nginx", help="path to the Nginx executable")
@@ -259,15 +714,27 @@ def main():
         "-c", "--config", help="use this Nginx configuration file (nginx -c)"
     )
     parser.add_argument("-p", "--prefix", help="use this Nginx prefix (nginx -p)")
+    parser.add_argument("--provision-captcha", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--antiddos", help=argparse.SUPPRESS)
+    parser.add_argument("--service-user", help=argparse.SUPPRESS)
     parser.add_argument("--with-logs", action="store_true", help="include HTTP log destinations")
+    parser.add_argument("--connect-site", help="plan connection of an existing LogBan CAPTCHA site")
+    parser.add_argument("--connect-all", action="store_true", help="connect all configured CAPTCHA sites")
+    parser.add_argument("--logban-config", default="/etc/antiddos/config.json")
+    parser.add_argument("--snippets", help="absolute directory for the site's generated snippets")
+    parser.add_argument("--apply", action="store_true", help="write and validate the connection plan")
     parser.add_argument("output_file", nargs="?", type=Path, help="write JSON to this file")
     parser.add_argument("-o", "--output", type=Path, help="write JSON to this file")
     args = parser.parse_args()
+    if args.connect_site and args.connect_all:
+        parser.error("use only one of --connect-site and --connect-all")
+    if args.connect_site and not args.snippets:
+        parser.error("--connect-site requires --snippets")
     if args.output_file and args.output:
         parser.error("specify the output file either as an argument or with -o")
     output = args.output_file or args.output
 
-    command = [args.nginx, "-T"]
+    command = [args.nginx, "-T", "-e", "stderr"]
     if args.config:
         command.extend(["-c", args.config])
     if args.prefix:
@@ -278,6 +745,29 @@ def main():
             command, check=True, capture_output=True, text=True, errors="surrogateescape"
         )
         files = config_files(result.stdout)
+        if args.connect_all:
+            with open(args.logban_config) as source:
+                document = json.load(source)
+            sites = document.get("soft_block", {}).get("sites", {})
+            for index, site_id in enumerate(sites):
+                # Each application may have rewritten nginx.conf. Plan the
+                # next site against the validated files now on disk.
+                if index and args.apply:
+                    result = subprocess.run(command, check=True, capture_output=True,
+                                            text=True, errors="surrogateescape")
+                    files = config_files(result.stdout)
+                args.connect_site = site_id
+                args.snippets = f"/etc/nginx/snippets/antiddos-{site_id}"
+                connect_existing(files, command, args)
+            return 0
+        if args.connect_site:
+            connect_existing(files, command, args)
+            return 0
+        if args.provision_captcha:
+            if args.config or args.prefix or not args.antiddos or not args.service_user:
+                raise ValueError("automatic CAPTCHA requires stock Nginx paths and installer arguments")
+            provision_captcha(files, args.nginx, args.provision_captcha, args.antiddos, args.service_user)
+            return 0
         if args.with_logs:
             report = inventory(files, *nginx_paths(args.nginx, args.prefix))
             for line in result.stderr.splitlines():
@@ -294,10 +784,10 @@ def main():
         else:
             sys.stdout.write(document)
     except subprocess.CalledProcessError as error:
-        detail = error.stderr.strip() or f"exit status {error.returncode}"
+        detail = (error.stderr or "").strip() or f"exit status {error.returncode}"
         print(f"{' '.join(error.cmd)} failed: {detail}", file=sys.stderr)
         return 1
-    except (OSError, ValueError) as error:
+    except (KeyError, OSError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1
     return 0

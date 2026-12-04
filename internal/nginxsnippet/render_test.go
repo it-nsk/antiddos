@@ -38,7 +38,7 @@ func TestRenderSiteIncludes(t *testing.T) {
 		"server-context.conf":   {"location = /__antiddos_check", "proxy_pass http://unix:/run/antiddos-challenge-check/check.sock:/__antiddos_check;", "proxy_set_header Upgrade $http_upgrade;", "@antiddos_bgt_challenge", "add_header X-AntiDDoS-Response-Origin service always;"},
 		"proxy-location.conf":   {"auth_request /__antiddos_check;", "proxy_intercept_errors off;"},
 		"fastcgi-location.conf": {"fastcgi_intercept_errors off;", "fastcgi_hide_header X-AntiDDoS-Response-Origin;"},
-		"README.txt":            {`Include "/etc/nginx/snippets/antiddos-bgt/http-shared.conf" once`, `access_log "/var/log/nginx/bgt-access.log" antiddos_bgt_web;`, "worker account must belong to the antiddos-check group", "After changing group membership, restart Nginx"},
+		"README.txt":            {`Include "/etc/nginx/snippets/antiddos-bgt/http-shared.conf" once`, `access_log "/var/log/nginx/bgt-access.log" antiddos_bgt_web if=$antiddos_bgt_host;`, "worker account must belong to the antiddos-check group", "After changing group membership, restart Nginx"},
 	} {
 		for _, want := range wants {
 			if !strings.Contains(byName[name], want) {

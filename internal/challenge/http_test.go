@@ -38,7 +38,8 @@ func TestHTTPSHandlerIssuesSingleUsePassCookieAndSelfHostedAsset(t *testing.T) {
 	client := server.Client()
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	request, _ := http.NewRequest(http.MethodGet, server.URL+"/__antiddos/challenge", nil)
-	setTrustedHeaders(request, "/protected?q=1")
+	const originalURL = "/protected?q=a%2Bb&next=%2Fone%3Fx%3D1%26y%3D2"
+	setTrustedHeaders(request, originalURL)
 	response, err := client.Do(request)
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +83,7 @@ func TestHTTPSHandlerIssuesSingleUsePassCookieAndSelfHostedAsset(t *testing.T) {
 	}
 	verifyBody, _ := io.ReadAll(response.Body)
 	response.Body.Close()
-	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/protected?q=1" {
+	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != originalURL {
 		t.Fatalf("verify response status=%d location=%q body=%q", response.StatusCode, response.Header.Get("Location"), verifyBody)
 	}
 	var pass *http.Cookie

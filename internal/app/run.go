@@ -3,6 +3,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/netip"
@@ -31,6 +32,8 @@ import (
 
 const lineBufferSize = 256
 
+var ErrConfigRestart = errors.New("applying saved configuration")
+
 // RunOptions contains command-line choices parsed by cmd/antiddos.
 type RunOptions struct {
 	Config, LogFile                          string
@@ -40,7 +43,14 @@ type RunOptions struct {
 	SoftFeedSocketGroupID                    *int
 }
 
-func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) error {
+func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr error) {
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	defer func() {
+		if runErr == nil && context.Cause(ctx) == ErrConfigRestart {
+			runErr = ErrConfigRestart
+		}
+	}()
 	cfg, err := config.LoadWithLogFile(opts.Config, opts.LogFile)
 	if err != nil {
 		return err
@@ -310,6 +320,9 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) error {
 				return manager.RemoveConfiguredWhitelist(ctx, func(result action.Result) { logBlockResult(logger, result, false) })
 			},
 		}
+		if !opts.Once && os.Getenv("ANTIDDOS_AUTO_APPLY") == "1" {
+			service.ApplyConfig = func() { stop(ErrConfigRestart) }
+		}
 		localServers++
 		go func() {
 			localErrors <- webcontrol.Serve(localCtx, opts.WebSocketPath, service)
@@ -322,7 +335,14 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) error {
 		}()
 	}
 	followers := make([]*reader.Follower, 0, len(cfg.LogSources))
+	configuredSources := make(map[string]bool)
+	for _, rule := range cfg.Engine.Rules {
+		configuredSources[rule.LogSource] = true
+	}
 	for _, source := range cfg.LogSources {
+		if !configuredSources[source.ID] {
+			continue
+		}
 		for _, physicalPath := range source.Paths {
 			follower, err := reader.Open(reader.Options{
 				Source: source.ID, Path: physicalPath,

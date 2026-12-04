@@ -12,9 +12,10 @@ import (
 	"net/url"
 	"sort"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
+
+	"github.com/it-nsk/antiddos/internal/hostpattern"
 )
 
 const (
@@ -127,17 +128,22 @@ func validateSnapshot(snapshot Snapshot) (map[string]map[netip.Addr]time.Time, e
 		}
 	}
 	sites := map[string]bool{}
-	hosts := map[string]bool{}
+	hosts := map[string]string{}
 	for _, site := range snapshot.Sites {
 		if !validID(site.ID) || sites[site.ID] || len(site.Hosts) == 0 {
 			return nil, fmt.Errorf("invalid or duplicate site %q", site.ID)
 		}
 		sites[site.ID] = true
 		for _, host := range site.Hosts {
-			if !validHost(host) || hosts[host] {
+			if !hostpattern.Valid(host) || hosts[host] != "" {
 				return nil, fmt.Errorf("invalid or duplicate site host %q", host)
 			}
-			hosts[host] = true
+			for existing, siteID := range hosts {
+				if siteID != site.ID && hostpattern.Overlap(host, existing) {
+					return nil, fmt.Errorf("overlapping site host patterns %q and %q", host, existing)
+				}
+			}
+			hosts[host] = site.ID
 		}
 	}
 	index := map[string]map[netip.Addr]time.Time{}
@@ -179,23 +185,6 @@ func validID(value string) bool {
 	}
 	return true
 }
-func validHost(host string) bool {
-	if host == "" || len(host) > 253 || strings.ToLower(host) != host || strings.HasSuffix(host, ".") || strings.ContainsAny(host, ":/%") {
-		return false
-	}
-	for _, label := range strings.Split(host, ".") {
-		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-			return false
-		}
-		for _, r := range label {
-			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
-				return false
-			}
-		}
-	}
-	return true
-}
-
 func (state *State) Health(now time.Time) string {
 	state.mu.RLock()
 	defer state.mu.RUnlock()
@@ -241,7 +230,7 @@ func ModeUsesSoftBlock(mode string) bool { return mode == "soft_block" || mode =
 // nftables rules. Older snapshots remain compatible because soft-enabled
 // snapshots already carry at least one site.
 func SnapshotUsesSoftBlock(snapshot Snapshot) bool {
-	return ModeUsesSoftBlock(snapshot.Mode) && len(snapshot.Sites) > 0
+	return len(snapshot.Sites) > 0 && (ModeUsesSoftBlock(snapshot.Mode) || snapshot.Mode == "dry_run" && snapshot.CookieTTL != "")
 }
 
 func (state *State) Current() (*Snapshot, bool) {

@@ -122,9 +122,6 @@ func softBlockDoctor(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
-	if !config.UsesSoftBlock(cfg) {
-		return fmt.Errorf("config block_mode %q has no soft-block rules", cfg.BlockMode)
-	}
 	foundSite := false
 	for _, site := range cfg.SoftBlock.Sites {
 		if site.ID == siteID {

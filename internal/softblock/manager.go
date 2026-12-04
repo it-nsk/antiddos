@@ -117,7 +117,7 @@ func (manager *Manager) FeedSnapshot(epoch string, now time.Time) softfeed.Snaps
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
 	snapshot := softfeed.Snapshot{Protocol: 1, Epoch: epoch, Revision: manager.revision, Mode: manager.config.BlockMode, ConfigRevision: manager.configRevision, CookieTTL: manager.config.SoftBlock.CookieTTL.String(), Sites: []softfeed.Site{}, Decisions: []softfeed.Decision{}}
-	if !config.UsesSoftBlock(manager.config) {
+	if manager.config.SoftBlock.CookieTTL == 0 {
 		snapshot.CookieTTL = ""
 	}
 	for _, site := range manager.config.SoftBlock.Sites {

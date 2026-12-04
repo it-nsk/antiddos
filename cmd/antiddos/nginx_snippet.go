@@ -44,9 +44,6 @@ func nginxSnippetCommand(args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
-	if !config.UsesSoftBlock(cfg) {
-		return fmt.Errorf("nginx-snippet requires a mode with soft-block rules")
-	}
 	var site *config.SiteConfig
 	for i := range cfg.SoftBlock.Sites {
 		if cfg.SoftBlock.Sites[i].ID == siteID {

@@ -191,6 +191,7 @@ func logSourcesCommand(args []string, input io.Reader, out, diagnostics io.Write
 		document["database_path"] = filepath.Clean(*databasePath)
 		document["start_position"] = "end"
 		document["block_mode"] = config.BlockModeDryRun
+		document["block_tcp_ports"] = []int{80, 443}
 		rules := starterLogRules(sources)
 		document["engine"] = map[string][]starterLogRule{"rules": rules}
 		fmt.Fprintf(diagnostics, "Prepared %d log sources and %d rules in dry_run mode\n", len(sources), len(rules))

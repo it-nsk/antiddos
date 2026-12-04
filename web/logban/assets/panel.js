@@ -79,5 +79,5 @@ async function loadPanel() {
     }
     finally { controllerBusy=false; }
   },10000);
-  if(configState.restart_required) showBackendStatus('Настройки сохранены. Перезапустите antiddos для применения.');
+  if(configState.restart_required) void showConfigApplyStatus(configState);
 }

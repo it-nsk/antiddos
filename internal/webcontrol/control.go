@@ -36,6 +36,7 @@ type ConfigState struct {
 	Daemon          Status                 `json:"daemon"`
 	DaemonAvailable bool                   `json:"daemon_available"`
 	RestartRequired *bool                  `json:"restart_required"`
+	AutoApply       bool                   `json:"auto_apply,omitempty"`
 }
 
 type Service struct {
@@ -48,6 +49,7 @@ type Service struct {
 	Unblock         func(context.Context, netip.Addr) action.Result
 	ManualBlock     func(context.Context, netip.Addr, string, time.Time) action.Result
 	OnConfigSaved   func(context.Context, configservice.Document) error
+	ApplyConfig     func()
 }
 
 func (s *Service) effectiveSources(document configservice.Document) configservice.Document {
@@ -63,7 +65,7 @@ func (s *Service) state() (ConfigState, error) {
 		return ConfigState{}, err
 	}
 	restart := document.Revision != s.Status.ConfigRevision
-	return ConfigState{Config: s.effectiveSources(document), Daemon: s.Status, DaemonAvailable: true, RestartRequired: &restart}, nil
+	return ConfigState{Config: s.effectiveSources(document), Daemon: s.Status, DaemonAvailable: true, RestartRequired: &restart, AutoApply: s.ApplyConfig != nil}, nil
 }
 
 func (s *Service) handler() http.Handler {
@@ -156,8 +158,11 @@ func (s *Service) handler() http.Handler {
 				return
 			}
 		}
-		restart := true
-		writeJSON(w, http.StatusOK, ConfigState{Config: s.effectiveSources(document), Daemon: s.Status, DaemonAvailable: true, RestartRequired: &restart})
+		restart := document.Revision != s.Status.ConfigRevision
+		if restart && s.ApplyConfig != nil {
+			defer s.ApplyConfig()
+		}
+		writeJSON(w, http.StatusOK, ConfigState{Config: s.effectiveSources(document), Daemon: s.Status, DaemonAvailable: true, RestartRequired: &restart, AutoApply: s.ApplyConfig != nil})
 	})
 	mux.HandleFunc("GET /v1/dashboard", func(w http.ResponseWriter, r *http.Request) {
 		from, err1 := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)

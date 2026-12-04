@@ -134,3 +134,118 @@ test('new source is persisted with a disabled monitor rule',async({page})=>{
  expect(config.config.sources.find((s:any)=>s.id==='ui-source')?.path).toBe(path);
  expect(config.config.rules.find((r:any)=>r.id==='ui-source-monitor')?.enabled).toBe(false);
 });
+
+test('CAPTCHA TTL updates the two setup steps for the selected source', async ({page}) => {
+ await login(page);
+ await page.goto('/#rules');
+ await page.locator('#rule-add').click();
+ await page.locator('#rule-id').fill('captcha-setup-preview');
+ await page.locator('#rule-source').selectOption('main');
+ await page.locator('#rule-action').selectOption('soft_block');
+ const ttl = page.locator('#rule-captcha-ttl');
+ await expect(ttl).toBeEnabled();
+ await ttl.selectOption('1m');
+ await expect(page.locator('#rule-captcha-setup > li')).toHaveCount(2);
+ await expect(page.locator('#rule-captcha-source-hint')).toContainText('main');
+ await expect(page.locator('#rule-captcha-host')).toBeVisible();
+ await expect(page.locator('#rule-captcha-prepare')).toBeVisible();
+ await expect(page.locator('#rule-captcha-command')).toContainText('--site main-captcha');
+ await expect(page.locator('#rule-captcha-command')).toContainText('sudo nano /etc/nginx/nginx.conf');
+ await expect(page.locator('#rule-captcha-command')).toContainText('sudo grep -R -n');
+ await expect(page.locator('#rule-captcha-command')).toContainText('listen 443 ssl;');
+ await expect(page.locator('#rule-captcha-command')).toContainText('server-context.conf');
+ await expect(page.locator('#rule-captcha-command')).toContainText('fastcgi-location.conf');
+ await expect(page.locator('#rule-captcha-command')).toContainText('access_log');
+ await page.locator('#rule-save').click();
+ await expect(page.locator('#rule-error')).toContainText('по двум шагам');
+});
+
+test('CAPTCHA preparation saves site and source without editing JSON', async ({page}) => {
+ await page.route('**/api/captcha/domains', route => route.fulfill({json:['example.test']}));
+ await login(page);
+ await page.goto('/#rules');
+ await page.locator('#rule-add').click();
+ await page.locator('#rule-source').selectOption('main');
+ await page.locator('#rule-action').selectOption('soft_block');
+ await expect(page.locator('#rule-captcha-domains option[value="example.test"]')).toHaveCount(1);
+ await page.locator('#rule-captcha-domains').selectOption('example.test');
+ await page.locator('#rule-captcha-subdomains').check();
+ await page.locator('#rule-captcha-prepare').click();
+ await expect(page.locator('#rule-captcha-prepare-status')).toContainText('Конфигурация сохранена');
+ await expect(page.locator('#rule-source')).toHaveValue('main-captcha');
+ await expect(page.locator('#rule-captcha-command')).toContainText('/usr/local/libexec/antiddos/nginx-setup.py --connect-site main-captcha');
+ await expect(page.locator('#rule-captcha-command')).toContainText('--apply && sudo nginx -t');
+ await expect(page.locator('#rule-captcha-host')).toHaveValue('example.test');
+ await expect(page.locator('#rule-captcha-domain-fields')).toBeVisible();
+ const state = await (await page.request.get('/api/config')).json();
+ expect(state.config.soft_block.sites['main-captcha'].hosts).toEqual(['example.test','*.example.test']);
+ expect(state.config.sources.some((source:any) => source.id === 'main-captcha')).toBeTruthy();
+ // Prepare another site without wildcard, then extend it in the same session.
+ await page.reload();
+ await page.goto('/#rules');
+ await page.locator('#rule-add').click();
+ await page.locator('#rule-source').selectOption('ui-source');
+ await page.locator('#rule-action').selectOption('soft_block');
+ await page.locator('#rule-captcha-host').fill('store.test');
+ await page.locator('#rule-captcha-prepare').click();
+ await expect(page.locator('#rule-captcha-prepare-status')).toContainText('Конфигурация сохранена');
+ await expect(page.locator('#rule-captcha-extend-button')).toBeVisible();
+ await page.locator('#rule-captcha-extend-button').click();
+ await expect(page.locator('#rule-captcha-prepare-status')).toContainText('Поддомены добавлены');
+ await expect(page.locator('#rule-captcha-command')).toContainText('antiddos-ui-source-captcha-subdomains');
+ const updated = await (await page.request.get('/api/config')).json();
+ expect(updated.config.soft_block.sites['ui-source-captcha'].hosts).toEqual(['store.test','*.store.test']);
+ expect(updated.config.soft_block.sites['ui-source-captcha'].log_sources).toEqual(['ui-source-captcha']);
+});
+
+test('existing CAPTCHA site can be reused from the original source', async ({page}) => {
+ await page.route('**/api/config', async route => {
+   const response = await route.fetch();
+   const payload = await response.json();
+   payload.config.soft_block = {cookie_tl:'30m', sites:{'main-captcha':{hosts:['example.test'],log_sources:['main-captcha']}}};
+   payload.config.sources.push({id:'main-captcha',path:'/tmp/captcha.log',format:'nginx_custom'});
+   await route.fulfill({response, json:payload});
+ });
+ await login(page);
+ await page.goto('/#rules');
+ await page.locator('#rule-add').click();
+ await page.locator('#rule-source').selectOption('main');
+ await page.locator('#rule-action').selectOption('soft_block');
+ await expect(page.locator('#rule-captcha-source-hint')).toContainText('example.test');
+ await expect(page.locator('#rule-captcha-domain-fields')).toBeHidden();
+ await page.locator('#rule-captcha-prepare').click();
+ await expect(page.locator('#rule-source')).toHaveValue('main-captcha');
+ await expect(page.locator('#rule-captcha-prepare-status')).toContainText('существующий сайт');
+});
+
+test('CAPTCHA TTL is sent when saving a rule for a configured source', async ({page}) => {
+ await page.route('**/api/config', async route => {
+   const response = await route.fetch();
+   const payload = await response.json();
+   payload.config.soft_block = {
+     cookie_ttl: '1m30s',
+     sites: {test: {hosts: ['example.test'], log_sources: ['main']}},
+   };
+   await route.fulfill({response, json: payload});
+ });
+ await login(page);
+ await page.goto('/#rules');
+ await page.locator('#rule-add').click();
+ await page.locator('#rule-id').fill('captcha-ttl-edit');
+ await page.locator('#rule-source').selectOption('main');
+ await page.locator('#rule-action').selectOption('soft_block');
+ const ttl = page.locator('#rule-captcha-ttl');
+ await expect(ttl).toHaveValue('1m30s');
+ await expect(page.locator('#rule-captcha-setup')).toBeVisible();
+ await expect(page.locator('#rule-captcha-source-hint')).toContainText('example.test');
+ await ttl.selectOption('15m');
+ await page.route('**/api/config/rules', route =>
+   route.fulfill({status: 400, json: {error: 'Конец проверки отправки формы'}}));
+ const save = page.waitForRequest(request =>
+   request.method() === 'PUT' && request.url().endsWith('/api/config/rules'));
+ await page.locator('#rule-save').click();
+ const body = (await save).postDataJSON();
+ expect(body.cookie_ttl).toBe('15m');
+ expect(body.add_rules[0]).toMatchObject({id: 'captcha-ttl-edit', log_source: 'main', action: 'soft_block'});
+ await expect(page.locator('#rule-error')).toContainText('Конец проверки отправки формы');
+});

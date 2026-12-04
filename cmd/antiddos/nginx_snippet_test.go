@@ -19,7 +19,7 @@ func TestNginxSnippetPreviewAndWrite(t *testing.T) {
 			"path": "/tmp/web.log", "format": "nginx_custom",
 			"log_format": `$remote_addr [$time_local] "$request" $status $body_bytes_sent $antiddos_response_origin`,
 		}},
-		"database_path": "/tmp/state.sqlite", "block_mode": "soft_block", "block_duration": "1m",
+		"database_path": "/tmp/state.sqlite", "block_mode": "dry_run", "block_duration": "1m",
 		"soft_block": map[string]any{"cookie_ttl": "30m", "sites": map[string]any{
 			"bgt": map[string]any{"hosts": []string{"bgt.my"}, "log_sources": []string{"web"}},
 		}},
@@ -59,7 +59,13 @@ func TestNginxSnippetPreviewAndWrite(t *testing.T) {
 			t.Errorf("generated file %s: %v", name, err)
 		}
 	}
-	if err := executeCommand(context.Background(), writeArgs, slog.Default(), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "refusing to overwrite") {
-		t.Fatalf("second --write error = %v, want no-overwrite error", err)
+	if err := executeCommand(context.Background(), writeArgs, slog.Default(), &bytes.Buffer{}); err != nil {
+		t.Fatalf("repeat write: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(outputDir, "http-shared.conf"), []byte("custom"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeCommand(context.Background(), writeArgs, slog.Default(), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "differs") {
+		t.Fatalf("modified file error = %v", err)
 	}
 }

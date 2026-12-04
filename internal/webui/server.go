@@ -17,6 +17,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,6 +35,37 @@ import (
 var assets embed.FS
 
 const cookieName = "antiddos_session"
+
+var nginxServerName = regexp.MustCompile(`(?m)^\s*server_name\s+([^;#]+);`)
+var exactHost = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$`)
+
+func (s *Server) captchaDomains(w http.ResponseWriter, r *http.Request, _ webauth.Session) {
+	paths, _ := filepath.Glob("/etc/nginx/sites-enabled/*")
+	hosts := map[string]bool{}
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		for _, match := range nginxServerName.FindAllStringSubmatch(string(data), -1) {
+			for _, host := range strings.Fields(match[1]) {
+				if exactHost.MatchString(host) && strings.Contains(host, ".") {
+					hosts[host] = true
+				}
+			}
+		}
+	}
+	result := make([]string, 0, len(hosts))
+	for host := range hosts {
+		result = append(result, host)
+	}
+	sort.Strings(result)
+	writeJSON(w, http.StatusOK, result)
+}
 
 type Options struct {
 	Listen, Origin, UsersDB, DaemonSocket, HistoryConfig, HistoryOutputDir, HistoryWorkDir string
@@ -111,6 +144,7 @@ func New(o Options, auth *webauth.Store, backend Backend, logger *slog.Logger) (
 	mux.HandleFunc("GET /api/challenge/metrics", s.protected(false, s.challengeMetrics))
 	mux.HandleFunc("GET /api/soft-blocks", s.protected(false, s.softBlocks))
 	mux.HandleFunc("GET /api/config", s.protected(false, s.getConfig))
+	mux.HandleFunc("GET /api/captcha/domains", s.protected(true, s.captchaDomains))
 	mux.HandleFunc("PUT /api/config/rules", s.protected(true, s.saveConfig))
 	mux.HandleFunc("GET /api/users", s.protected(true, s.users))
 	mux.HandleFunc("GET /api/history/jobs", s.protected(true, s.historyList))
