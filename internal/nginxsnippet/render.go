@@ -8,6 +8,7 @@ import (
 
 	"github.com/it-nsk/antiddos/internal/challenge"
 	"github.com/it-nsk/antiddos/internal/config"
+	"github.com/it-nsk/antiddos/internal/hostpattern"
 )
 
 type File struct {
@@ -16,6 +17,18 @@ type File struct {
 }
 
 var safeID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+func variableID(id string) string {
+	var result strings.Builder
+	for _, r := range id {
+		if r == '_' || r == '-' {
+			fmt.Fprintf(&result, "_%02x", r)
+		} else {
+			result.WriteRune(r)
+		}
+	}
+	return result.String()
+}
 
 // Render creates preview files for one already-validated soft-block site.
 // http-shared.conf must be included once per Nginx http context; all other
@@ -54,14 +67,22 @@ func Render(site config.SiteConfig, sources []config.LogSourceConfig, outputDir 
 	var httpSite strings.Builder
 	var readme strings.Builder
 	fmt.Fprintf(&httpSite, "# Site %s log formats. Include in the http context.\n", site.ID)
+	fmt.Fprintf(&httpSite, "map $host $antiddos_%s_host {\n    hostnames;\n    default 0;\n", variableID(site.ID))
+	for _, host := range site.Hosts {
+		if !hostpattern.Valid(host) {
+			return nil, fmt.Errorf("invalid host pattern %q", host)
+		}
+		fmt.Fprintf(&httpSite, "    %s 1;\n", nginxQuote(host))
+	}
+	httpSite.WriteString("}\n")
 	fmt.Fprintf(&readme, "AntiDDoS soft-block Nginx preview for site %s\nHosts: %s\n\n", site.ID, strings.Join(site.Hosts, ", "))
 	readme.WriteString("Before enabling, the Nginx worker account must belong to the antiddos-check group to connect to the checker Unix socket. After changing group membership, restart Nginx so workers receive the new group list.\n\n")
 	fmt.Fprintf(&readme, "1. Include %s once in the Nginx http context.\n", nginxQuote(filepath.Join(outputDir, "http-shared.conf")))
 	fmt.Fprintf(&readme, "2. Include %s in the http context. It defines formats for this site's configured access logs.\n", nginxQuote(filepath.Join(outputDir, "http-site.conf")))
-	fmt.Fprintf(&readme, "3. Include %s inside each matching HTTPS server block. It does not create or replace server/listen/TLS directives.\n", nginxQuote(filepath.Join(outputDir, "server-context.conf")))
-	fmt.Fprintf(&readme, "4. In each selected existing proxy location, include %s. In each selected FastCGI location, include %s. Do not include both in one location.\n", nginxQuote(filepath.Join(outputDir, "proxy-location.conf")), nginxQuote(filepath.Join(outputDir, "fastcgi-location.conf")))
-	fmt.Fprintf(&readme, "5. In those same application locations, add the matching access_log directive below. Keep the source-to-location mapping accurate; do not attach every source to every server if that would duplicate or mix traffic.\n")
-	fmt.Fprintf(&readme, "6. Review inherited add_header directives on both the protected application locations and the generated server locations. Merge/copy existing security headers where needed; Nginx header inheritance can otherwise change. Review route conflicts before including.\n\n")
+	fmt.Fprintf(&readme, "3. In each matching HTTPS server block, between server { and }, include only %s. Do not put this in the HTTP listen 80 block.\n", nginxQuote(filepath.Join(outputDir, "server-context.conf")))
+	fmt.Fprintf(&readme, "4. In each application location containing proxy_pass, include %s before proxy_pass. Add the matching access_log line below in that same location.\n", nginxQuote(filepath.Join(outputDir, "proxy-location.conf")))
+	fmt.Fprintf(&readme, "5. In each application location containing fastcgi_pass, include %s before fastcgi_pass. Add the matching access_log line below in that same location. Do not include proxy-location.conf and fastcgi-location.conf in one location.\n", nginxQuote(filepath.Join(outputDir, "fastcgi-location.conf")))
+	fmt.Fprintf(&readme, "6. Review existing auth_request, error_page, satisfy and add_header directives before including the generated files.\n\n")
 	fmt.Fprintf(&readme, "Access log directives to add to the corresponding protected application locations:\n")
 
 	for _, sourceID := range site.LogSources {
@@ -71,7 +92,7 @@ func Render(site config.SiteConfig, sources []config.LogSourceConfig, outputDir 
 		}
 		formatName := "antiddos_" + site.ID + "_" + source.ID
 		fmt.Fprintf(&httpSite, "log_format %s '%s';\n", formatName, nginxSingleQuote(source.LogFormat))
-		fmt.Fprintf(&readme, "access_log %s %s; # source %s\n", nginxQuote(source.Path), formatName, source.ID)
+		fmt.Fprintf(&readme, "access_log %s %s if=$antiddos_%s_host; # source %s\n", nginxQuote(source.Path), formatName, variableID(site.ID), source.ID)
 	}
 
 	server := renderServer(site.ID)
@@ -88,6 +109,7 @@ func Render(site config.SiteConfig, sources []config.LogSourceConfig, outputDir 
 		{Name: "server-context.conf", Content: server},
 		{Name: "proxy-location.conf", Content: proxyLocation},
 		{Name: "fastcgi-location.conf", Content: fastcgiLocation},
+		{Name: "http-location.conf", Content: renderHTTPGuard(site.ID)},
 		{Name: "README.txt", Content: readme.String()},
 	}, nil
 }
@@ -108,6 +130,7 @@ func renderServer(siteID string) string {
 	fmt.Fprintf(&b, "# Include inside each matching HTTPS server block for site %s.\n", siteID)
 	b.WriteString("location = /__antiddos_check {\n")
 	b.WriteString("    internal;\n")
+	fmt.Fprintf(&b, "    if ($antiddos_%s_retry = 1) { return 204; }\n", variableID(siteID))
 	fmt.Fprintf(&b, "    proxy_pass http://unix:%s:/__antiddos_check;\n", checkSocket)
 	b.WriteString("    proxy_pass_request_body off;\n    proxy_set_header Content-Length \"\";\n")
 	b.WriteString(metadataHeaders(siteID))
@@ -118,11 +141,14 @@ func renderServer(siteID string) string {
 	b.WriteString("_fail_open;\n}\n\n")
 	fmt.Fprintf(&b, "location @antiddos_%s_fail_open {\n    add_header X-AntiDDoS-Response-Origin service always;\n    return 204;\n}\n\n", siteID)
 	fmt.Fprintf(&b, "location @antiddos_%s_challenge {\n", siteID)
-	fmt.Fprintf(&b, "    if ($antiddos_%s_decision != challenge) { return 403; }\n", siteID)
+	fmt.Fprintf(&b, "    if ($antiddos_%s_decision != challenge) { return 403; }\n", variableID(siteID))
 	b.WriteString("    rewrite ^ /__antiddos/challenge? break;\n")
 	fmt.Fprintf(&b, "    proxy_pass http://unix:%s:;\n", checkSocket)
+	fmt.Fprintf(&b, "    proxy_intercept_errors on;\n    recursive_error_pages on;\n    error_page 500 501 502 503 504 505 506 507 508 510 511 = @antiddos_%s_retry;\n", siteID)
 	b.WriteString(metadataHeaders(siteID))
+	b.WriteString("    proxy_set_header X-AntiDDoS-Challenge-Status 1;\n")
 	b.WriteString("    add_header X-AntiDDoS-Response-Origin challenge always;\n}\n\n")
+	fmt.Fprintf(&b, "location @antiddos_%s_retry {\n    set $antiddos_%s_retry 1;\n    recursive_error_pages on;\n    error_page 418 = $request_uri;\n    return 418;\n}\n\n", siteID, variableID(siteID))
 
 	for _, route := range []struct{ path, marker string }{
 		{path: "/__antiddos/challenge", marker: "challenge"},
@@ -131,6 +157,7 @@ func renderServer(siteID string) string {
 		fmt.Fprintf(&b, "location = %s {\n    auth_request off;\n", route.path)
 		fmt.Fprintf(&b, "    proxy_pass http://unix:%s:;\n", checkSocket)
 		b.WriteString(metadataHeaders(siteID))
+		b.WriteString("    proxy_set_header X-AntiDDoS-Challenge-Status \"\";\n")
 		fmt.Fprintf(&b, "    add_header X-AntiDDoS-Response-Origin %s always;\n}\n\n", route.marker)
 	}
 	fmt.Fprintf(&b, "location ^~ /__antiddos/assets/ {\n    auth_request off;\n    proxy_pass http://unix:%s:;\n", checkSocket)
@@ -143,8 +170,9 @@ func renderProtectedLocation(siteID string, proxy bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Include inside an existing protected application location for site %s.\n", siteID)
 	b.WriteString("auth_request /__antiddos_check;\n")
-	fmt.Fprintf(&b, "auth_request_set $antiddos_%s_decision $upstream_http_x_antiddos_decision;\n", siteID)
-	fmt.Fprintf(&b, "error_page 403 =429 @antiddos_%s_challenge;\n", siteID)
+	fmt.Fprintf(&b, "auth_request_set $antiddos_%s_decision $upstream_http_x_antiddos_decision;\n", variableID(siteID))
+	fmt.Fprintf(&b, "error_page 403 = @antiddos_%s_challenge;\n", siteID)
+	b.WriteString("recursive_error_pages on;\n")
 	if proxy {
 		b.WriteString("proxy_intercept_errors off;\nproxy_hide_header X-AntiDDoS-Response-Origin;\n")
 	} else {
@@ -152,6 +180,12 @@ func renderProtectedLocation(siteID string, proxy bool) string {
 	}
 	b.WriteString("add_header X-AntiDDoS-Response-Origin application always;\n")
 	return b.String()
+}
+
+// renderHTTPGuard protects a browser HTTP location without changing its
+// upstream protocol configuration.
+func renderHTTPGuard(siteID string) string {
+	return fmt.Sprintf("# Browser HTTP location guard for site %s.\nauth_request /__antiddos_check;\nauth_request_set $antiddos_%s_decision $upstream_http_x_antiddos_decision;\nerror_page 403 = @antiddos_%s_challenge;\nrecursive_error_pages on;\nadd_header X-AntiDDoS-Response-Origin application always;\n", siteID, variableID(siteID), siteID)
 }
 
 func metadataHeaders(siteID string) string {

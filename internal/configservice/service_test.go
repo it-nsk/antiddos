@@ -27,6 +27,90 @@ func ips(values ...string) *[]string { return &values }
 func regex(value string) *string     { return &value }
 func action(value string) *string    { return &value }
 func source(value string) *string    { return &value }
+func TestPrepareCaptchaAtomicAndConflict(t *testing.T) {
+	s := testService(t)
+	doc, err := s.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prep := &CaptchaPreparation{Source: "one", Host: "example.test", CookieTTL: "30m", IncludeSubdomains: true}
+	bad := *prep
+	bad.Host = "not a domain"
+	if _, err := s.Save(Update{Revision: doc.Revision, PrepareCaptcha: &bad}); err == nil {
+		t.Fatal("invalid domain accepted")
+	}
+	unchanged, err := s.Read()
+	if err != nil || unchanged.Revision != doc.Revision {
+		t.Fatalf("invalid update changed config: %v", err)
+	}
+	next, err := s.Save(Update{Revision: doc.Revision, PrepareCaptcha: prep})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(s.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.SoftBlock.Sites) != 1 || cfg.SoftBlock.Sites[0].LogSources[0] != "one-captcha" || len(cfg.LogSources) != 3 {
+		t.Fatalf("bad preparation: %+v", cfg.SoftBlock)
+	}
+	if got := strings.Join(cfg.SoftBlock.Sites[0].Hosts, ","); got != "example.test,*.example.test" {
+		t.Fatalf("hosts: %s", got)
+	}
+	if _, err := s.Save(Update{Revision: doc.Revision, PrepareCaptcha: prep}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale revision: %v", err)
+	}
+	if _, err := s.Save(Update{Revision: next.Revision, PrepareCaptcha: prep}); err == nil {
+		t.Fatal("duplicate accepted")
+	}
+	updated, err := s.Save(Update{Revision: next.Revision, PrepareCaptcha: &CaptchaPreparation{Source: "one-captcha", Host: "new.example.test", CookieTTL: "30m", IncludeSubdomains: true}})
+	if err != nil {
+		t.Fatalf("editing existing CAPTCHA site: %v", err)
+	}
+	updatedCfg, err := config.Load(s.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(updatedCfg.SoftBlock.Sites[0].Hosts, ","); got != "new.example.test,*.new.example.test" || updated.Revision == next.Revision {
+		t.Fatalf("existing site was not updated: hosts=%s revision=%q", got, updated.Revision)
+	}
+	if _, err := s.Save(Update{Revision: updated.Revision, PrepareCaptcha: &CaptchaPreparation{Source: "two", Host: "city.new.example.test", CookieTTL: "30m"}}); err == nil {
+		t.Fatal("accepted overlapping CAPTCHA site")
+	}
+	after, err := s.Read()
+	if err != nil || after.Revision != updated.Revision {
+		t.Fatalf("overlap changed config: %v", err)
+	}
+}
+
+func TestExtendExistingCaptchaSite(t *testing.T) {
+	s := testService(t)
+	doc, err := s.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := s.Save(Update{Revision: doc.Revision, PrepareCaptcha: &CaptchaPreparation{Source: "one", Host: "example.test", CookieTTL: "30m"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Save(Update{Revision: next.Revision, CaptchaSubdomains: &CaptchaSubdomains{Site: "one-captcha", Host: "unrelated.test"}}); err == nil {
+		t.Fatal("accepted unassigned domain")
+	}
+	result, err := s.Save(Update{Revision: next.Revision, CaptchaSubdomains: &CaptchaSubdomains{Site: "one-captcha", Host: "example.test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(s.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(cfg.SoftBlock.Sites[0].Hosts, ","); got != "example.test,*.example.test" {
+		t.Fatalf("hosts: %s", got)
+	}
+	if _, err := s.Save(Update{Revision: result.Revision, CaptchaSubdomains: &CaptchaSubdomains{Site: "one-captcha", Host: "example.test"}}); err == nil {
+		t.Fatal("accepted duplicate wildcard")
+	}
+}
 func TestWhitelistRoundTrip(t *testing.T) {
 	s := testService(t)
 	doc, err := s.Read()

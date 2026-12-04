@@ -61,6 +61,19 @@ func sampleSnapshot() Snapshot {
 	now := time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC)
 	return Snapshot{Protocol: 1, Epoch: "epoch-a", Revision: 1, Mode: "soft_block", ConfigRevision: "cfg-1", CookieTTL: "30m", Sites: []Site{{ID: "one", Hosts: []string{"one.test"}}, {ID: "two", Hosts: []string{"two.test"}}}, Decisions: []Decision{{SiteID: "one", RuleID: "home", SourceID: "web", IP: "192.0.2.1", CreatedAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Minute)}}}
 }
+
+func TestSnapshotWildcardRejectsCrossSiteOverlap(t *testing.T) {
+	s := sampleSnapshot()
+	s.Sites[0].Hosts = []string{"one.test", "*.one.test"}
+	s.Sites[1].Hosts = []string{"city.one.test"}
+	if err := NewState().ApplyJSON(responseBytes(t, s), time.Now()); err == nil {
+		t.Fatal("accepted overlapping sites")
+	}
+	s.Sites[1].Hosts = []string{"two.test", "*.two.test"}
+	if err := NewState().ApplyJSON(responseBytes(t, s), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
 func responseBytes(t *testing.T, snapshot Snapshot) []byte {
 	t.Helper()
 	body, err := json.Marshal(snapshot)

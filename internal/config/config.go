@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/it-nsk/antiddos/internal/hostpattern"
 )
 
 const DefaultPath = "/etc/antiddos/config.json"
@@ -320,6 +322,20 @@ func decode(input io.Reader, path, logFile string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("config %q: %w", path, err)
 	}
+	usedSources := make(map[string]bool)
+	for _, rule := range engineConfig.Rules {
+		usedSources[rule.LogSource] = true
+	}
+	for _, site := range softBlock.Sites {
+		for _, id := range site.LogSources {
+			usedSources[id] = true
+		}
+	}
+	for _, source := range logSources {
+		if !usedSources[source.ID] {
+			return Config{}, fmt.Errorf("config %q: log_sources[%q] is not referenced by any rule or CAPTCHA site", path, source.ID)
+		}
+	}
 	blockTCPPorts := make([]uint16, 0, len(raw.BlockTCPPorts))
 	seenPorts := make(map[int]struct{}, len(raw.BlockTCPPorts))
 	for index, port := range raw.BlockTCPPorts {
@@ -344,13 +360,13 @@ func decode(input io.Reader, path, logFile string) (Config, error) {
 }
 
 func parseSoftBlock(raw rawSoftBlockConfig, mode string, sources []LogSourceConfig, engine EngineConfig) (SoftBlockConfig, error) {
-	softRules := make(map[string]bool)
+	softRules := make(map[string]string)
 	for _, rule := range engine.Rules {
-		if mode == BlockModeSoftBlock || mode == BlockModeHybrid && rule.Action == RuleActionSoftBlock {
-			softRules[rule.LogSource] = true
+		if EffectiveRuleAction(mode, rule) == RuleActionSoftBlock {
+			softRules[rule.ID] = rule.LogSource
 		}
 	}
-	if mode != BlockModeSoftBlock && mode != BlockModeHybrid || len(softRules) == 0 {
+	if len(softRules) == 0 && raw.CookieTTL == "" && len(raw.Sites) == 0 {
 		return SoftBlockConfig{}, nil
 	}
 	ttl, err := time.ParseDuration(raw.CookieTTL)
@@ -383,15 +399,17 @@ func parseSoftBlock(raw rawSoftBlockConfig, mode string, sources []LogSourceConf
 		seenHost := map[string]bool{}
 		seenSource := map[string]bool{}
 		for _, host := range site.Hosts {
-			if !validSoftHost(host) {
-				return SoftBlockConfig{}, fmt.Errorf("soft_block.sites[%q] host %q must be lowercase ASCII/punycode without scheme, path, or port", id, host)
+			if !hostpattern.Valid(host) {
+				return SoftBlockConfig{}, fmt.Errorf("soft_block.sites[%q] host %q must be lowercase ASCII/punycode or a leading *. wildcard", id, host)
 			}
 			if seenHost[host] {
 				return SoftBlockConfig{}, fmt.Errorf("soft_block.sites[%q] repeats host %q", id, host)
 			}
 			seenHost[host] = true
-			if other, exists := hosts[host]; exists {
-				return SoftBlockConfig{}, fmt.Errorf("host %q is assigned to both sites %q and %q", host, other, id)
+			for otherHost, other := range hosts {
+				if other != id && hostpattern.Overlap(host, otherHost) {
+					return SoftBlockConfig{}, fmt.Errorf("host patterns %q and %q overlap across sites %q and %q", host, otherHost, id, other)
+				}
 			}
 			hosts[host] = id
 		}
@@ -414,43 +432,12 @@ func parseSoftBlock(raw rawSoftBlockConfig, mode string, sources []LogSourceConf
 		}
 		result.Sites = append(result.Sites, SiteConfig{ID: id, Hosts: append([]string(nil), site.Hosts...), LogSources: append([]string(nil), site.LogSources...)})
 	}
-	for sourceID := range softRules {
+	for ruleID, sourceID := range softRules {
 		if _, ok := assigned[sourceID]; !ok {
-			return SoftBlockConfig{}, fmt.Errorf("log source %q is not assigned to a soft_block site", sourceID)
-		}
-	}
-	for _, rule := range engine.Rules {
-		if mode == BlockModeHybrid && rule.Action != RuleActionSoftBlock {
-			continue
-		}
-		if _, ok := assigned[rule.LogSource]; !ok {
-			return SoftBlockConfig{}, fmt.Errorf("rule %q uses log source %q not assigned to a soft_block site", rule.ID, rule.LogSource)
+			return SoftBlockConfig{}, fmt.Errorf("rule %q uses log source %q not assigned to a soft_block site", ruleID, sourceID)
 		}
 	}
 	return result, nil
-}
-
-func validSoftHost(host string) bool {
-	if host == "" || strings.ToLower(host) != host || strings.ContainsAny(host, ":/%") || strings.TrimSpace(host) != host {
-		return false
-	}
-	if address, err := netip.ParseAddr(host); err == nil && address.IsValid() {
-		return false
-	}
-	if len(host) > 253 || strings.HasSuffix(host, ".") {
-		return false
-	}
-	for _, label := range strings.Split(host, ".") {
-		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-			return false
-		}
-		for _, r := range label {
-			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func parseLogSources(single string, named map[string]json.RawMessage) ([]LogSourceConfig, error) {
@@ -576,7 +563,6 @@ func parseEngine(data json.RawMessage, sources []LogSourceConfig) (EngineConfig,
 		sourceIDs[source.ID] = struct{}{}
 	}
 	ruleIDs := make(map[string]struct{}, len(raw.Rules))
-	usedSources := make(map[string]struct{}, len(sources))
 	for index, rule := range raw.Rules {
 		parsed, err := parseRule(rule)
 		if err != nil {
@@ -595,17 +581,11 @@ func parseEngine(data json.RawMessage, sources []LogSourceConfig) (EngineConfig,
 			return EngineConfig{}, fmt.Errorf("engine.rules[%d]: duplicate id %q", index, parsed.ID)
 		}
 		ruleIDs[parsed.ID] = struct{}{}
-		usedSources[parsed.LogSource] = struct{}{}
 		parsed.IgnoreIPs, err = parseIgnoreIPs(rule.IgnoreIPs, fmt.Sprintf("engine.rules[%d].ignore_ips", index))
 		if err != nil {
 			return EngineConfig{}, err
 		}
 		result.Rules = append(result.Rules, parsed)
-	}
-	for _, source := range sources {
-		if _, used := usedSources[source.ID]; !used {
-			return EngineConfig{}, fmt.Errorf("log_sources[%q] is not referenced by any rule", source.ID)
-		}
 	}
 	return result, nil
 }

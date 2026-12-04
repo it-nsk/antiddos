@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/it-nsk/antiddos/internal/hostpattern"
 	"github.com/it-nsk/antiddos/internal/softfeed"
 )
 
@@ -28,6 +29,7 @@ var challengePage = template.Must(template.New("challenge").Parse(`<!doctype htm
 <noscript><p>JavaScript is required for browser verification.</p></noscript></main></body></html>`))
 
 var errFeedUnavailable = errors.New("feed unavailable")
+var errHostNotConfigured = errors.New("host not configured")
 
 func boundedCheckHandler(handler http.Handler) http.Handler {
 	return http.TimeoutHandler(handler, 150*time.Millisecond, "checker deadline exceeded\n")
@@ -74,6 +76,10 @@ func (service *Service) serveCheck(w http.ResponseWriter, r *http.Request) {
 		checkResponse(w, http.StatusNoContent, "allow", "no_snapshot")
 		return
 	}
+	if errors.Is(err, errHostNotConfigured) {
+		checkResponse(w, http.StatusNoContent, "bypass", "host_not_configured")
+		return
+	}
 	if err != nil {
 		checkResponse(w, http.StatusForbidden, "integration_error", "invalid_metadata")
 		return
@@ -118,7 +124,7 @@ func (service *Service) serveChallenge(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unexpected query parameters", http.StatusBadRequest)
 		return
 	}
-	host, _, scheme, ip, returnURL, _, err := service.trustedMetadata(r)
+	host, _, scheme, ip, returnURL, siteID, err := service.trustedMetadata(r)
 	if err != nil {
 		http.Error(w, "invalid checker metadata", http.StatusBadRequest)
 		return
@@ -139,8 +145,13 @@ func (service *Service) serveChallenge(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: SessionCookieName, Value: session, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(TaskTTL.Seconds())})
 	}
 	task, err := service.CreateTask(host, ip, session, returnURL, time.Now())
+	explicitStatus := r.Header.Get("X-AntiDDoS-Challenge-Status") == "1"
 	if err != nil {
-		if strings.Contains(err.Error(), "rate limit") || strings.Contains(err.Error(), "capacity") || strings.Contains(err.Error(), "too many active") {
+		if explicitStatus {
+			service.recordMetric(siteID, metricFailOpen)
+			w.Header().Set("X-AntiDDoS-Reason", "challenge_task_unavailable")
+		}
+		if !explicitStatus && (strings.Contains(err.Error(), "rate limit") || strings.Contains(err.Error(), "capacity") || strings.Contains(err.Error(), "too many active")) {
 			w.Header().Set("Retry-After", "60")
 			http.Error(w, "challenge temporarily unavailable", http.StatusTooManyRequests)
 			return
@@ -159,6 +170,9 @@ func (service *Service) serveChallenge(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	setNoStore(w)
 	setChallengeSecurityHeaders(w)
+	if explicitStatus {
+		w.WriteHeader(http.StatusTooManyRequests)
+	}
 	if err := challengePage.Execute(w, struct{ TaskID, CSRF, Challenge string }{task.ID, task.CSRF, string(challengeJSON)}); err != nil {
 		return
 	}
@@ -286,7 +300,7 @@ func (service *Service) trustedMetadata(r *http.Request) (host, authority, schem
 	}
 	for _, site := range snapshot.Sites {
 		for _, candidate := range site.Hosts {
-			if candidate == host {
+			if hostpattern.Match(candidate, host) {
 				siteID = site.ID
 				break
 			}
@@ -296,7 +310,11 @@ func (service *Service) trustedMetadata(r *http.Request) (host, authority, schem
 		}
 	}
 	if siteID == "" {
-		err = fmt.Errorf("host not configured")
+		err = errHostNotConfigured
+		return
+	}
+	if requested := r.Header.Get("X-AntiDDoS-Site"); requested != "" && requested != siteID {
+		err = errHostNotConfigured
 		return
 	}
 	return
@@ -325,7 +343,7 @@ func (service *Service) ValidPassCookie(token, host string, now time.Time) bool 
 	siteID := ""
 	for _, site := range snapshot.Sites {
 		for _, candidate := range site.Hosts {
-			if candidate == host {
+			if hostpattern.Match(candidate, host) {
 				siteID = site.ID
 				break
 			}

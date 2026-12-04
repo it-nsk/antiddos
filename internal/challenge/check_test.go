@@ -68,6 +68,56 @@ func TestCheckChallengesOnlyActiveDecisionWithoutValidPassCookie(t *testing.T) {
 	}
 }
 
+func TestWildcardHostCheckAndCookieIsolation(t *testing.T) {
+	now := time.Now().UTC()
+	service := checkService(t, now, []softfeed.Decision{})
+	snapshot := softfeed.Snapshot{Protocol: 1, Epoch: "wild", Revision: 1, Mode: "soft_block", ConfigRevision: "cfg", CookieTTL: "30m", Sites: []softfeed.Site{{ID: "main", Hosts: []string{"example.test", "*.example.test"}}, {ID: "other", Hosts: []string{"other.test"}}}, Decisions: []softfeed.Decision{{SiteID: "main", RuleID: "r", SourceID: "web", IP: "192.0.2.25", CreatedAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Minute)}}}
+	raw, _ := json.Marshal(snapshot)
+	if err := service.state.ApplyJSON(raw, now); err != nil {
+		t.Fatal(err)
+	}
+	service.clock = func() time.Time { return now }
+	pass, err := IssuePassCookie(service.cookieKeys, "main", "city.example.test", 30*time.Minute, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		host, site, cookie string
+		status             int
+		reason             string
+	}{
+		{"example.test", "main", "", 403, "decision_active"},
+		{"city.example.test", "main", "", 403, "decision_active"},
+		{"city.example.test", "main", pass, 204, "pass_cookie"},
+		{"othercity.example.test", "main", pass, 403, "decision_active"},
+		{"evil-example.test", "main", "", 204, "host_not_configured"},
+		{"other.test", "main", "", 204, "host_not_configured"},
+	} {
+		req := httptest.NewRequest("GET", "http://checker/__antiddos_check", nil)
+		req.Header.Set("X-AntiDDoS-Host", tc.host)
+		req.Header.Set("X-AntiDDoS-Authority", tc.host)
+		req.Header.Set("X-AntiDDoS-Scheme", "https")
+		req.Header.Set("X-AntiDDoS-IP", "192.0.2.25")
+		req.Header.Set("X-AntiDDoS-URI", "/?q=1")
+		req.Header.Set("X-AntiDDoS-Site", tc.site)
+		if tc.cookie != "" {
+			req.AddCookie(&http.Cookie{Name: PassCookieName, Value: tc.cookie})
+		}
+		res := httptest.NewRecorder()
+		service.CheckHandler().ServeHTTP(res, req)
+		if res.Code != tc.status || res.Header().Get("X-AntiDDoS-Reason") != tc.reason {
+			t.Errorf("%s: %d %v", tc.host, res.Code, res.Header())
+		}
+	}
+	session, err := service.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.CreateTask("city.example.test", netip.MustParseAddr("192.0.2.25"), session, "/?q=1", now); err != nil {
+		t.Fatalf("wildcard challenge: %v", err)
+	}
+}
+
 func TestCheckFailsOpenForStaleOrUnsupportedMethodAndMarksBadMetadata(t *testing.T) {
 	now := time.Now().UTC()
 	service := checkService(t, now, []softfeed.Decision{{SiteID: "main", RuleID: "r1", SourceID: "access", IP: "192.0.2.25", CreatedAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Minute)}})

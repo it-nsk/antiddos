@@ -34,6 +34,8 @@ release_version="latest"
 start_service=1
 install_web=0
 install_soft_block=0
+auto_captcha=0
+captcha_prepared=0
 disable_soft_block=0
 confirm_nginx_detached=0
 migrate_from_nftables=0
@@ -65,7 +67,7 @@ Options:
   --no-start       Install files without enabling or starting the service
   --web            Install the localhost web UI and create the initial admin
   --registration-preview  Show the registration questions and final summary without installing anything
-  --soft-block     Install the soft-block feed and challenge checker units
+  --soft-block     Install the checker explicitly (also included by supported Quick Start installs)
   --disable-soft-block  Stop and remove the challenge checker unit
   --confirm-nginx-detached  Confirm all generated Nginx includes were removed and Nginx was reloaded
   --migrate-from-nftables  Offline removal of the validated AntiDDoS nftables table when switching to soft-block
@@ -195,6 +197,39 @@ service_start_failed() {
     fail "$unit: $reason. Fix the reported problem above, then rerun the installer."
 }
 
+# A prepared CAPTCHA log is created by Nginx only after the operator has
+# connected the generated configuration. Ordinary missing logs remain errors.
+missing_logs_only_captcha() {
+    local messages="$1"
+    command -v python3 >/dev/null || return 1
+    python3 -c '
+import json, os, shlex, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        doc = json.load(f)
+    names = {name for site in (doc.get("soft_block") or {}).get("sites", {}).values()
+             for name in site.get("log_sources", [])}
+    paths = set()
+    for name in names:
+        item = doc.get("log_sources", {}).get(name)
+        if isinstance(item, str):
+            paths.add(os.path.normpath(item))
+        elif isinstance(item, dict):
+            paths.update(os.path.normpath(p) for p in ([item.get("path")] + (item.get("paths") or [])) if isinstance(p, str) and p)
+    found = []
+    for line in sys.stdin:
+        if "log file does not exist; waiting for creation" not in line:
+            continue
+        fields = dict(part.split("=", 1) for part in shlex.split(line) if "=" in part)
+        if "path" not in fields:
+            sys.exit(1)
+        found.append(os.path.normpath(fields["path"]))
+    sys.exit(0 if found and all(p in paths for p in found) else 1)
+except (OSError, ValueError, TypeError, AttributeError):
+    sys.exit(1)
+' "$config_path" <<< "$messages"
+}
+
 wait_for_service() {
     local unit="$1" since="$2" marker="$3"
     local status pid="" first_ready_pid="" entry messages
@@ -218,7 +253,11 @@ wait_for_service() {
             messages="$(journalctl -b --since "$since" --no-pager -o cat "_SYSTEMD_UNIT=$unit" "_PID=$pid")" ||
                 service_start_failed "$unit" "could not read startup messages"
             if [[ "$unit" == "$service_name" && "$messages" == *'msg="log file does not exist; waiting for creation"'* ]]; then
-                service_start_failed "$unit" "create the missing log shown above or point $config_path to an existing log"
+                if missing_logs_only_captcha "$messages"; then
+                    echo "      [INFO] CAPTCHA log is not created yet; Nginx will create it when the site configuration is applied."
+                else
+                    service_start_failed "$unit" "create the missing log shown above or point $config_path to an existing log"
+                fi
             fi
             if [[ "$messages" == *"msg=\"$marker\""* ]]; then
                 [[ "$first_ready_pid" != "$pid" ]] || return 0
@@ -515,6 +554,20 @@ if [[ "$release_version" != "latest" ]]; then
         fail "--version must look like v0.1.0"
 fi
 
+if [[ -f /etc/systemd/system/antiddos-web.service ]]; then
+    install_web=1
+fi
+systemd_version="$(systemctl --version | awk 'NR == 1 { print $2 }')"
+if [[ "$systemd_version" =~ ^[0-9]+$ ]] && ((systemd_version < 229)); then
+    legacy_systemd=1
+fi
+if ((install_web && start_service)) && [[ "$systemd_version" =~ ^[0-9]+$ ]] && ((systemd_version >= 247)); then
+    install_soft_block=1
+    if [[ ! -e "$config_path" && ! -L "$config_path" && -z "$log_file_override" ]]; then
+        auto_captcha=1
+    fi
+fi
+
 for command in sha256sum install mktemp getent groupadd useradd usermod \
     chown chmod systemctl journalctl sed head tail stat dirname mv rm awk \
     sleep uname date; do
@@ -522,22 +575,15 @@ for command in sha256sum install mktemp getent groupadd useradd usermod \
 done
 dependencies=(curl tar runuser setpriv)
 if ((install_soft_block)); then
-    dependencies+=(openssl)
+    # The Nginx connector is intentionally shipped as a small Python helper.
+    # soft-block installations must therefore always provide python3, including
+    # upgrades that preserve an existing configuration.
+    dependencies+=(openssl logrotate python3)
 fi
-if ((migrate_from_nftables)); then
+if ((migrate_from_nftables)) || ((install_web && !legacy_systemd)); then
     dependencies+=(nft)
 fi
-if [[ ! -e "$config_path" && -z "$log_file_override" ]] && command -v nginx >/dev/null; then
-    dependencies+=(python3)
-elif [[ -f /etc/almalinux-release && -f "$config_path" && -d /var/log/nginx ]]; then
-    dependencies+=(python3)
-fi
 ensure_dependencies "${dependencies[@]}"
-
-systemd_version="$(systemctl --version | awk 'NR == 1 { print $2 }')"
-if [[ "$systemd_version" =~ ^[0-9]+$ ]] && ((systemd_version < 229)); then
-    legacy_systemd=1
-fi
 
 build_dir="$(mktemp -d /tmp/antiddos-install.XXXXXX)"
 config_tmp=""
@@ -582,7 +628,7 @@ if ((use_local_build)); then
         install -m 0644 "${script_dir}/discover-nginx-domains.py" "${build_dir}/discover-nginx-domains.py"
     fi
     if ((install_soft_block)); then
-        for payload in antiddos-challenge.service antiddos-soft-block.conf; do
+        for payload in antiddos-challenge.service antiddos-soft-block.conf antiddos-captcha.logrotate; do
             [[ -f "${checkout_dir}/deploy/${payload}" ]] || fail "local checkout is missing deploy/${payload}"
             install -m 0644 "${checkout_dir}/deploy/${payload}" "${build_dir}/${payload}"
         done
@@ -613,7 +659,7 @@ elif [[ -n "$ssh_log_file" ]]; then
     fail "this release does not support --ssh-log-file"
 fi
 if ((install_soft_block)); then
-    for payload in antiddos-challenge.service antiddos-soft-block.conf; do
+    for payload in antiddos-challenge.service antiddos-soft-block.conf antiddos-captcha.logrotate; do
         [[ -f "${build_dir}/${payload}" ]] || fail "installation payload is missing ${payload}"
     done
 fi
@@ -656,6 +702,34 @@ if ((install_soft_block)); then
     fi
     usermod -a -G "$feed_group,$challenge_read_group" "$challenge_user"
     usermod -a -G "$challenge_read_group" "$service_user"
+    if command -v ps >/dev/null; then
+        mapfile -t nginx_workers < <(ps -eo user:64=,comm=,args= | awk '$2 == "nginx" && $0 ~ /nginx: worker process/ {print $1}' | sort -u)
+        for nginx_worker in "${nginx_workers[@]}"; do
+            if getent passwd "$nginx_worker" >/dev/null && [[ "$nginx_worker" != root ]]; then
+                usermod -a -G "$challenge_group" "$nginx_worker"
+                echo "      Nginx worker $nginx_worker is in $challenge_group; restart Nginx when applying CAPTCHA configuration."
+            fi
+        done
+    fi
+    if [[ -d /var/log/nginx && ! -L /var/log/nginx ]]; then
+        captcha_log_dir=/var/log/nginx/antiddos-captcha
+        [[ ! -L "$captcha_log_dir" ]] || fail "refusing symlink CAPTCHA log directory $captcha_log_dir"
+        if [[ -e "$captcha_log_dir" ]]; then
+            [[ -d "$captcha_log_dir" && "$(stat -c '%U:%G:%a' "$captcha_log_dir")" == "root:${service_group}:2750" ]] || fail "existing $captcha_log_dir has unexpected ownership or mode; inspect it before continuing"
+        else
+            install -d -o root -g "$service_group" -m 2750 "$captcha_log_dir"
+        fi
+        if [[ ! -e /etc/logrotate.d/antiddos-captcha && ! -L /etc/logrotate.d/antiddos-captcha ]]; then
+            install -o root -g root -m 0644 "${build_dir}/antiddos-captcha.logrotate" /etc/logrotate.d/antiddos-captcha
+        elif ! cmp -s "${build_dir}/antiddos-captcha.logrotate" /etc/logrotate.d/antiddos-captcha; then
+            fail "existing /etc/logrotate.d/antiddos-captcha differs; review it before continuing"
+        fi
+        if ! runuser -u "$service_user" -- test -x /var/log/nginx; then
+            echo "      [WARN] $service_user cannot traverse /var/log/nginx; CAPTCHA log reading needs operator access setup." >&2
+        fi
+    else
+        echo "      [WARN] /var/log/nginx is missing or a symlink; CAPTCHA log directory was not prepared." >&2
+    fi
 fi
 
 echo "[3/7] Installing binary, units, and configuration templates"
@@ -777,7 +851,7 @@ else
     config_source=""
     if [[ -n "$configured_log" ]]; then
         [[ -z "$ssh_log_file" ]] || fail "remove the existing ANTIDDOS_LOG_FILE override to use --ssh-log-file"
-        printf '{"log_file":"%s","block_mode":"dry_run"}\n' "$(json_escape "$configured_log")" >"$config_tmp"
+        printf '{"log_file":"%s","block_mode":"dry_run","block_tcp_ports":[80,443]}\n' "$(json_escape "$configured_log")" >"$config_tmp"
         config_source="the manually configured log"
     else
         discovery="${build_dir}/discover-nginx-domains.py"
@@ -830,6 +904,44 @@ else
 fi
 if [[ ! -s "$config_path" ]]; then
     fail "${config_path} is empty; refusing to start with a broken preserved configuration. Restore it from a backup, then rerun the installer"
+fi
+
+if ((auto_captcha)) && [[ -f "${build_dir}/discover-nginx-domains.py" ]] &&
+    command -v nginx >/dev/null && systemctl is-active --quiet nginx.service; then
+    provisioner="${build_dir}/discover-nginx-domains.py"
+    if grep -Fq -- '--provision-captcha' "$provisioner"; then
+        echo "      Preparing CAPTCHA for a supported HTTPS virtual host"
+        if python3 "$provisioner" --provision-captcha "$config_path" \
+            --antiddos "$binary_path" --service-user "$service_user"; then
+            captcha_prepared=1
+        else
+            echo "      CAPTCHA checker installed; this Nginx layout needs site configuration." >&2
+        fi
+    fi
+fi
+
+if ((install_soft_block)) && [[ -f "${build_dir}/discover-nginx-domains.py" ]]; then
+    install -d -o root -g root -m 0755 /usr/local/libexec/antiddos
+    install -o root -g root -m 0644 "${build_dir}/discover-nginx-domains.py" /usr/local/libexec/antiddos/nginx-setup.py
+fi
+
+if ((install_soft_block && start_service && !captcha_prepared)) && [[ -f "${build_dir}/discover-nginx-domains.py" ]] &&
+    command -v nginx >/dev/null && systemctl is-active --quiet nginx.service &&
+    python3 - "$config_path" <<'PYTHON'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as source:
+    cfg = json.load(source)
+sites = (cfg.get("soft_block") or {}).get("sites") or {}
+raise SystemExit(0 if sites else 1)
+PYTHON
+then
+    echo "      Connecting configured CAPTCHA sites to active Nginx"
+    if python3 "${build_dir}/discover-nginx-domains.py" --connect-all \
+        --logban-config "$config_path" --apply; then
+        systemctl reload nginx.service
+    else
+        echo "      CAPTCHA sites remain configured but Nginx connection was not applied; inspect the installer output." >&2
+    fi
 fi
 
 if ((install_web)); then
@@ -1110,8 +1222,7 @@ if ((install_web)); then
     echo "    ssh -N -L 8080:127.0.0.1:8080 <ssh-user>@<server-address>"
     echo "  Keep it open, then visit http://127.0.0.1:8080 on your computer."
     echo "  In Rules and filters, review the log sources or add any missing paths."
-    echo "  If you change the configuration, save it and apply it with:"
-    echo "    sudo systemctl restart ${service_name}"
+    echo "  Save rules in the UI and wait for confirmation that they were applied."
 fi
 
 wait_for_service "$service_name" "$startup_since" "service started"
@@ -1126,7 +1237,11 @@ echo "  Restart:  sudo systemctl restart ${service_name}"
 if ((install_soft_block)); then
     echo "  Challenge: sudo systemctl status ${challenge_service_name}"
     echo "  Keys:      ${challenge_keys_path} (preserved on upgrades)"
-    echo "  Nginx:     add its worker account to ${challenge_group}, then restart Nginx before enabling generated includes"
+    if ((captcha_prepared)); then
+        echo "  CAPTCHA:   review captcha-homepage in Rules and select soft_block when ready"
+    else
+        echo "  Nginx:     add its worker account to ${challenge_group}, then restart Nginx before enabling generated includes"
+    fi
 fi
 echo
 print_registration_preview

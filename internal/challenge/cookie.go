@@ -177,7 +177,8 @@ func ValidateReturnURL(value string) (string, error) {
 			return "", fmt.Errorf("invalid return URL encoding")
 		}
 		if decoded == current {
-			return current, nil
+			// Decoded forms are only used to validate the redirect target.
+			return value, nil
 		}
 		current = decoded
 	}

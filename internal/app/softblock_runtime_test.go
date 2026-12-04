@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/it-nsk/antiddos/internal/configservice"
 	"github.com/it-nsk/antiddos/internal/softfeed"
 	"github.com/it-nsk/antiddos/internal/storage"
+	"github.com/it-nsk/antiddos/internal/webcontrol"
 )
 
 func TestSoftBlockRunPublishesDetectionAndStopsFeedSocket(t *testing.T) {
@@ -91,6 +94,106 @@ func TestSoftBlockRunPublishesDetectionAndStopsFeedSocket(t *testing.T) {
 	}
 	if _, err := os.Lstat(feedPath); !os.IsNotExist(err) {
 		t.Fatalf("feed socket remains after shutdown: %v", err)
+	}
+}
+
+func TestPreparedCaptchaAppliesRuleSavedInWeb(t *testing.T) {
+	t.Setenv("ANTIDDOS_SOFT_BLOCK_ENABLED", "1")
+	t.Setenv("ANTIDDOS_AUTO_APPLY", "1")
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "access.log")
+	configPath := filepath.Join(dir, "config.json")
+	feedPath := filepath.Join(dir, "feed.sock")
+	webPath := filepath.Join(dir, "web.sock")
+	if err := os.WriteFile(logPath, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	document := fmt.Sprintf(`{"log_sources":{"web":{"path":%q,"format":"nginx_custom",
+		"log_format":"$remote_addr [$time_local] \"$request\" $status $antiddos_response_origin"}},
+		"database_path":%q,"block_mode":"dry_run","start_position":"beginning",
+		"soft_block":{"cookie_ttl":"30m","sites":{"main":{"hosts":["example.test"],"log_sources":["web"]}}},
+		"engine":{"rules":[{"id":"home","log_source":"web","action":"dry_run","path_regex":"^/$","window":"5s","threshold":1,"group_by":"ip"}]}}`,
+		logPath, filepath.Join(dir, "state.sqlite"))
+	if err := os.WriteFile(configPath, []byte(document), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	group := os.Getgid()
+	opts := RunOptions{Config: configPath, WebSocketPath: webPath, SoftFeedSocketPath: feedPath, SoftFeedSocketGroupID: &group}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	start := func() <-chan error {
+		done := make(chan error, 1)
+		go func() { done <- Run(ctx, opts, logger) }()
+		deadline := time.After(5 * time.Second)
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			if _, err := os.Stat(webPath); err == nil {
+				if _, err := os.Stat(feedPath); err == nil {
+					return done
+				}
+			}
+			select {
+			case err := <-done:
+				t.Fatalf("daemon stopped before opening sockets: %v", err)
+			case <-deadline:
+				t.Fatal("daemon did not open fixture sockets")
+			case <-ticker.C:
+			}
+		}
+	}
+	done := start()
+	client := webcontrol.NewClient(webPath)
+	before, err := client.Config(ctx)
+	if err != nil || !before.AutoApply {
+		t.Fatalf("configuration state: %+v, %v", before, err)
+	}
+	state := softfeed.NewState()
+	feed := softfeed.Client{SocketPath: feedPath, State: state}
+	if err := feed.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, ok := state.Current()
+	if !ok || len(snapshot.Sites) != 1 || snapshot.CookieTTL != (30*time.Minute).String() || len(snapshot.Decisions) != 0 {
+		t.Fatalf("unexpected prepared snapshot: %+v", snapshot)
+	}
+	action, ttl := "soft_block", "15m"
+	saved, err := client.SaveRules(ctx, configservice.Update{
+		Revision: before.Config.Revision, CookieTTL: &ttl,
+		Rules: map[string]configservice.RuleUpdate{"home": {Action: &action}},
+	})
+	if err != nil || !saved.AutoApply || saved.RestartRequired == nil || !*saved.RestartRequired {
+		t.Fatalf("save response: %+v, %v", saved, err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrConfigRestart) {
+			t.Fatalf("expected a configuration restart, got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("daemon did not finish its shutdown")
+	}
+	done = start()
+	applied, err := client.Config(ctx)
+	if err != nil || applied.RestartRequired == nil || *applied.RestartRequired || applied.Daemon.ConfigRevision != saved.Config.Revision {
+		t.Fatalf("applied configuration state: %+v, %v", applied, err)
+	}
+	if err := feed.PollOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, ok = state.Current()
+	if !ok || snapshot.CookieTTL != (15*time.Minute).String() {
+		t.Fatalf("checker snapshot did not get saved cookie TTL: %+v", snapshot)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("daemon did not stop")
 	}
 }
 

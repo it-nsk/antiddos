@@ -65,6 +65,17 @@ func TestSoftBlockConfigRequiresValidSiteSourceAndOriginMarker(t *testing.T) {
 	}
 }
 
+func TestPreparedCaptchaSourceDoesNotRequireRule(t *testing.T) {
+	document := `{"log_sources":{"existing":"/tmp/existing.log","captcha":{"path":"/tmp/not-yet-created.log","format":"nginx_custom","log_format":"$remote_addr [$time_local] \"$request\" $status $antiddos_response_origin"}},"block_mode":"hybrid","soft_block":{"cookie_ttl":"30m","sites":{"main":{"hosts":["example.test"],"log_sources":["captcha"]}}},"engine":{"rules":[{"id":"observe","action":"dry_run","log_source":"existing","path_regex":"^/$","window":"5s","threshold":5,"group_by":"ip"}]}}`
+	cfg, err := decode(strings.NewReader(document), "test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.SoftBlock.Sites) != 1 {
+		t.Fatalf("site missing: %#v", cfg.SoftBlock)
+	}
+}
+
 func TestHybridConfigRequiresExplicitRuleActions(t *testing.T) {
 	document := `{"log_sources":{"web":{"path":"/tmp/web.log","format":"nginx_custom","log_format":"$remote_addr [$time_local] \"$request\" $status $antiddos_response_origin"}},"database_path":"/tmp/db.sqlite","block_mode":"hybrid","block_duration":"1m","soft_block":{"cookie_ttl":"30m","sites":{"main":{"hosts":["example.test"],"log_sources":["web"]}}},"engine":{"rules":[{"id":"observe","action":"dry_run","log_source":"web","path_regex":"^/observe","window":"10s","threshold":8,"group_by":"ip"},{"id":"captcha","action":"soft_block","log_source":"web","path_regex":"^/","window":"10s","threshold":8,"group_by":"ip"},{"id":"firewall","action":"nftables","log_source":"web","path_regex":"^/","window":"1s","threshold":10,"group_by":"ip"}]}}`
 	cfg, err := decode(strings.NewReader(document), "test", "")
@@ -141,8 +152,8 @@ func TestLegacyModesKeepRulesWithoutActions(t *testing.T) {
 	}
 }
 
-func TestDryRunAcceptsProspectiveRuleActions(t *testing.T) {
-	document := `{"log_file":"/tmp/access.log","block_mode":"dry_run","engine":{"rules":[{"id":"captcha","action":"soft_block","path_regex":"^/$","window":"5s","threshold":5,"group_by":"ip"},{"id":"firewall","action":"nftables","path_regex":"^/$","window":"1s","threshold":10,"group_by":"ip"}]}}`
+func TestDryRunUsesExplicitRuleActions(t *testing.T) {
+	document := `{"log_sources":{"web":{"path":"/tmp/access.log","format":"nginx_custom","log_format":"$remote_addr [$time_local] \"$request\" $status $antiddos_response_origin"}},"soft_block":{"cookie_ttl":"30m","sites":{"main":{"hosts":["example.test"],"log_sources":["web"]}}},"block_mode":"dry_run","engine":{"rules":[{"id":"captcha","action":"soft_block","log_source":"web","path_regex":"^/$","window":"5s","threshold":5,"group_by":"ip"},{"id":"firewall","action":"nftables","log_source":"web","path_regex":"^/$","window":"1s","threshold":10,"group_by":"ip"}]}}`
 	cfg, err := decode(strings.NewReader(document), "test", "")
 	if err != nil {
 		t.Fatal(err)

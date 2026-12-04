@@ -18,6 +18,7 @@ import (
 
 	"github.com/it-nsk/antiddos/internal/blockpolicy"
 	"github.com/it-nsk/antiddos/internal/config"
+	"github.com/it-nsk/antiddos/internal/hostpattern"
 	"github.com/it-nsk/antiddos/internal/parser"
 	"golang.org/x/sys/unix"
 )
@@ -71,12 +72,24 @@ type Update struct {
 	Rules     map[string]RuleUpdate `json:"rules"`
 	// BlockMode is retained only for source compatibility with callers. The
 	// web API no longer accepts a global mode: actions belong to rules.
-	BlockMode         *string  `json:"-"`
-	CookieTTL         *string  `json:"cookie_ttl,omitempty"`
-	ConfirmRealBlocks bool     `json:"confirm_real_blocks,omitempty"`
-	AddRules          []Rule   `json:"add_rules,omitempty"`
-	DeleteRules       []string `json:"delete_rules,omitempty"`
-	AddSources        []Source `json:"add_sources,omitempty"`
+	BlockMode         *string             `json:"-"`
+	CookieTTL         *string             `json:"cookie_ttl,omitempty"`
+	ConfirmRealBlocks bool                `json:"confirm_real_blocks,omitempty"`
+	AddRules          []Rule              `json:"add_rules,omitempty"`
+	DeleteRules       []string            `json:"delete_rules,omitempty"`
+	AddSources        []Source            `json:"add_sources,omitempty"`
+	PrepareCaptcha    *CaptchaPreparation `json:"prepare_captcha,omitempty"`
+	CaptchaSubdomains *CaptchaSubdomains  `json:"captcha_subdomains,omitempty"`
+}
+type CaptchaPreparation struct {
+	Source            string `json:"source"`
+	Host              string `json:"host"`
+	CookieTTL         string `json:"cookie_ttl"`
+	IncludeSubdomains bool   `json:"include_subdomains"`
+}
+type CaptchaSubdomains struct {
+	Site string `json:"site"`
+	Host string `json:"host"`
 }
 type RuleUpdate struct {
 	Enabled                *bool     `json:"enabled,omitempty"`
@@ -271,6 +284,123 @@ func (s *Service) Save(update Update) (Document, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return Document{}, err
+	}
+	if prep := update.PrepareCaptcha; prep != nil {
+		if !hostpattern.ValidHost(prep.Host) || !strings.Contains(prep.Host, ".") {
+			return Document{}, fmt.Errorf("invalid exact domain")
+		}
+		var selected *config.LogSourceConfig
+		for i := range cfg.LogSources {
+			if cfg.LogSources[i].ID == prep.Source {
+				selected = &cfg.LogSources[i]
+				break
+			}
+		}
+		if selected == nil || (selected.Format != config.LogFormatNginxCombined && selected.Format != config.LogFormatNginxCustom) {
+			return Document{}, fmt.Errorf("select an existing HTTP access log source")
+		}
+		// A normal source creates its companion <source>-captcha source/site.
+		// When the UI is editing an already prepared CAPTCHA source, update that
+		// existing pair instead of reporting that it already exists.
+		id := prep.Source + "-captcha"
+		updating := strings.HasSuffix(prep.Source, "-captcha")
+		if updating {
+			id = prep.Source
+		}
+		if len(id) > 64 {
+			return Document{}, fmt.Errorf("source ID too long for CAPTCHA setup")
+		}
+		var sources map[string]json.RawMessage
+		if err := json.Unmarshal(raw["log_sources"], &sources); err != nil || sources == nil {
+			return Document{}, fmt.Errorf("CAPTCHA setup requires named log sources")
+		}
+		if _, ok := sources[id]; ok && !updating {
+			return Document{}, fmt.Errorf("log source %q already exists", id)
+		}
+		if _, ok := sources[id]; !ok {
+			entry := map[string]string{"path": "/var/log/nginx/antiddos-captcha/" + id + ".log", "format": config.LogFormatNginxCustom, "log_format": `$remote_addr [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $antiddos_response_origin`}
+			sources[id], _ = json.Marshal(entry)
+		}
+		raw["log_sources"], _ = json.Marshal(sources)
+		var soft map[string]json.RawMessage
+		if len(raw["soft_block"]) > 0 {
+			if err := json.Unmarshal(raw["soft_block"], &soft); err != nil {
+				return Document{}, err
+			}
+		}
+		if soft == nil {
+			soft = map[string]json.RawMessage{}
+		}
+		var sites map[string]json.RawMessage
+		if len(soft["sites"]) > 0 {
+			if err := json.Unmarshal(soft["sites"], &sites); err != nil {
+				return Document{}, err
+			}
+		}
+		if sites == nil {
+			sites = map[string]json.RawMessage{}
+		}
+		if _, ok := sites[id]; ok && !updating {
+			return Document{}, fmt.Errorf("CAPTCHA site %q already exists", id)
+		}
+		hosts := []string{prep.Host}
+		if prep.IncludeSubdomains {
+			hosts = append(hosts, "*."+prep.Host)
+		}
+		if existing, ok := sites[id]; ok && updating {
+			var site map[string]json.RawMessage
+			if err := json.Unmarshal(existing, &site); err != nil {
+				return Document{}, fmt.Errorf("CAPTCHA site %q is invalid", id)
+			}
+			site["hosts"], _ = json.Marshal(hosts)
+			sites[id], _ = json.Marshal(site)
+		} else {
+			sites[id], _ = json.Marshal(map[string]any{"hosts": hosts, "log_sources": []string{id}})
+		}
+		soft["sites"], _ = json.Marshal(sites)
+		soft["cookie_ttl"], _ = json.Marshal(prep.CookieTTL)
+		raw["soft_block"], _ = json.Marshal(soft)
+	}
+	if extend := update.CaptchaSubdomains; extend != nil {
+		if !hostpattern.ValidHost(extend.Host) || !strings.Contains(extend.Host, ".") {
+			return Document{}, fmt.Errorf("invalid exact domain")
+		}
+		var soft map[string]json.RawMessage
+		if err := json.Unmarshal(raw["soft_block"], &soft); err != nil {
+			return Document{}, fmt.Errorf("CAPTCHA site is not configured")
+		}
+		var sites map[string]json.RawMessage
+		if err := json.Unmarshal(soft["sites"], &sites); err != nil {
+			return Document{}, fmt.Errorf("CAPTCHA sites are invalid")
+		}
+		var site map[string]json.RawMessage
+		if err := json.Unmarshal(sites[extend.Site], &site); err != nil || site == nil {
+			return Document{}, fmt.Errorf("CAPTCHA site not found")
+		}
+		var hosts []string
+		if err := json.Unmarshal(site["hosts"], &hosts); err != nil {
+			return Document{}, err
+		}
+		found, already := false, false
+		for _, host := range hosts {
+			if host == extend.Host {
+				found = true
+			}
+			if host == "*."+extend.Host {
+				already = true
+			}
+		}
+		if !found {
+			return Document{}, fmt.Errorf("domain is not assigned to this CAPTCHA site")
+		}
+		if already {
+			return Document{}, fmt.Errorf("subdomains are already configured")
+		}
+		hosts = append(hosts, "*."+extend.Host)
+		site["hosts"], _ = json.Marshal(hosts)
+		sites[extend.Site], _ = json.Marshal(site)
+		soft["sites"], _ = json.Marshal(sites)
+		raw["soft_block"], _ = json.Marshal(soft)
 	}
 	migratedLegacySource := false
 	if len(update.AddSources) > 0 {

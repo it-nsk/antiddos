@@ -17,6 +17,7 @@ import (
 	"time"
 
 	altcha "github.com/altcha-org/altcha-lib-go/v2"
+	"github.com/it-nsk/antiddos/internal/hostpattern"
 	"github.com/it-nsk/antiddos/internal/softfeed"
 )
 
@@ -158,7 +159,7 @@ func (service *Service) CreateTask(host string, ip netip.Addr, sessionID, return
 	siteID := ""
 	for _, site := range snapshot.Sites {
 		for _, candidate := range site.Hosts {
-			if candidate == host {
+			if hostpattern.Match(candidate, host) {
 				siteID = site.ID
 				break
 			}

@@ -26,6 +26,69 @@ function initRules(samples, sourceList) {
   let original = null;
   let returnFocus;
   let editable = document.body.dataset.page !== 'panel';
+  let captchaDomainsLoaded = false;
+  function loadCaptchaDomains() {
+    if (captchaDomainsLoaded) return;
+    captchaDomainsLoaded = true;
+    requestAPI('captcha/domains').then(domains => {
+      const select = get('captcha-domains');
+      for (const host of domains) {
+        if (![...select.options].some(option => option.value === host)) select.add(new Option(host, host));
+      }
+    }).catch(() => { get('captcha-prepare-status').textContent = 'Не удалось получить список доменов; введите домен вручную.'; });
+  }
+  get('captcha-domains').addEventListener('change', () => { get('captcha-host').value = get('captcha-domains').value; });
+  get('captcha-prepare').addEventListener('click', async () => {
+    const status = get('captcha-prepare-status');
+    const source = get('source').value;
+    const currentSite = Object.entries(configState.config.soft_block?.sites || {}).find(([, site]) => site.log_sources.includes(source));
+    const host = get('captcha-host').value.trim().toLowerCase();
+    if (currentSite) {
+      if (!host) { status.textContent = 'Укажите домен сайта.'; return; }
+      get('captcha-prepare').disabled = true;
+      try {
+        await saveConfig({prepare_captcha:{source, host, cookie_ttl:get('captcha-ttl').value, include_subdomains:get('captcha-subdomains').checked}});
+        updateCaptchaSetup();
+        status.textContent = 'Домен сохранён. Проверьте команды подключения Nginx ниже.';
+      } catch (error) { status.textContent = 'Не удалось сохранить домен: ' + error.message; }
+      finally { get('captcha-prepare').disabled = false; }
+      return;
+    }
+    const existing = Object.entries(configState.config.soft_block?.sites || {}).find(([, site]) => site.log_sources.includes(source + '-captcha'));
+    if (existing) {
+      const newSource = source + '-captcha';
+      if (![...get('source').options].some(o => o.value === newSource)) get('source').add(new Option(newSource, newSource));
+      get('source').value = newSource;
+      updateCaptchaSetup();
+      status.textContent = 'Выбран существующий сайт: ' + existing[1].hosts.join(', ') + '. Проверьте подключение Nginx и сохраните правило.';
+      return;
+    }
+    if (!host) { status.textContent = 'Укажите домен сайта.'; return; }
+    get('captcha-prepare').disabled = true;
+    try {
+      await saveConfig({prepare_captcha:{source, host, cookie_ttl:get('captcha-ttl').value, include_subdomains:get('captcha-subdomains').checked}});
+      const newSource = source + '-captcha';
+      if (![...get('source').options].some(o => o.value === newSource)) get('source').add(new Option(newSource, newSource));
+      get('source').value = newSource;
+      updateCaptchaSetup();
+      status.textContent = 'Конфигурация сохранена. Выполните команды ниже, затем сохраните правило.';
+      get('captcha-prepare').hidden = true;
+    } catch (error) { status.textContent = 'Не удалось подготовить CAPTCHA: ' + error.message; }
+    finally { get('captcha-prepare').disabled = false; }
+  });
+  get('captcha-extend-button').addEventListener('click', async () => {
+    const status = get('captcha-prepare-status');
+    const source = get('source').value;
+    const site = Object.entries(configState.config.soft_block?.sites || {}).find(([, item]) => item.log_sources.includes(source));
+    if (!site) { status.textContent = 'Сайт CAPTCHA не найден; обновите страницу.'; return; }
+    get('captcha-extend-button').disabled = true;
+    try {
+      await saveConfig({captcha_subdomains:{site:site[0], host:get('captcha-extend-host').value}});
+      updateCaptchaSetup();
+      status.textContent = 'Поддомены добавлены. Создайте и подключите новые Nginx-файлы по инструкции ниже.';
+    } catch (error) { status.textContent = 'Не удалось добавить поддомены: ' + error.message; }
+    finally { get('captcha-extend-button').disabled = false; }
+  });
   let historyStatus = {configured: false, reason: 'Исторический анализ проверяется…', rules: {}};
 
   async function loadHistoryStatus() {
@@ -202,12 +265,183 @@ function initRules(samples, sourceList) {
     const repeatMax = draft.repeatBlockMaxDuration || '24h';
     get('repeat-max-duration').value = ['15m','1h','24h','168h','576h'].includes(repeatMax) ? repeatMax : 'custom';
     get('repeat-max-custom').value = get('repeat-max-duration').value === 'custom' ? repeatMax : '';
-    get('captcha-ttl').value = draft.captchaTTL || configState.config.soft_block?.cookie_ttl || '30m';
+    const ttl = get('captcha-ttl');
+    ttl.querySelector('[data-configured-ttl]')?.remove();
+    const configuredTTL = draft.captchaTTL || configState.config.soft_block?.cookie_ttl || '30m';
+    if (![...ttl.options].some(option => option.value === configuredTTL)) {
+      const option = new Option(configuredTTL, configuredTTL);
+      option.dataset.configuredTtl = '';
+      ttl.add(option);
+    }
+    ttl.value = configuredTTL;
     updateActionFields();
     get('title').textContent = !editable ? 'Просмотр правила' : rule ? 'Редактировать правило' : 'Добавить правило';
     get('save').hidden = !editable;
     get('error').hidden = true;
     modal.show();
+  }
+
+  function updateCaptchaSetup() {
+    const sourceID = get('source').value;
+    const source = configState.config.sources.find(item => item.id === sourceID);
+    const sites = configState.config.soft_block?.sites || {};
+    const site = Object.entries(sites).find(([, item]) => item.log_sources.includes(sourceID));
+    const ttl = get('captcha-ttl');
+    ttl.disabled = !editable;
+    get('captcha-setup').hidden = !source;
+    if (source) loadCaptchaDomains();
+    get('captcha-extend').hidden = true;
+    get('captcha-setup-link').hidden = Boolean(site);
+    if (site) {
+      get('captcha-source-hint').textContent = 'Сайт: ' + site[1].hosts.join(', ') + ' · источник: ' + sourceID + '. Сохраните правило для применения.';
+      // Keep the selected domain editable after preparation. This is also the
+      // recovery path when an operator picked the wrong vhost or host pattern.
+      get('captcha-domain-fields').hidden = false;
+      get('captcha-host').value = site[1].hosts.find(host => !host.startsWith('*.')) || '';
+      get('captcha-subdomains').checked = site[1].hosts.some(host => host.startsWith('*.'));
+      get('captcha-prepare').hidden = false;
+      get('captcha-prepare').textContent = 'Сохранить домен и поддомены';
+      const eligible = site[1].hosts.filter(host => !host.startsWith('*.') && !site[1].hosts.includes('*.' + host));
+      get('captcha-extend-host').replaceChildren(...eligible.map(host => new Option(host, host)));
+      get('captcha-extend').hidden = !eligible.length;
+      renderCaptchaCommands(site[0]);
+      return;
+    }
+    get('captcha-prepare').hidden = false;
+    get('captcha-domain-fields').hidden = false;
+    get('captcha-prepare').textContent = 'Подготовить конфигурацию';
+    if (!source) {
+      get('captcha-source-hint').textContent = 'Выберите источник access log.';
+      return;
+    }
+    if (!['nginx_combined', 'nginx_custom'].includes(source.format)) {
+      get('captcha-setup').hidden = true;
+      get('captcha-source-hint').textContent = 'Источник «' + sourceID + '» имеет формат ' + source.format + '. Выберите источник HTTP access log.';
+      return;
+    }
+    const availableSources = captchaSources();
+    const alternate = availableSources.length ? ' Для уже подключённого сайта выберите ' + availableSources.join(', ') + '.' : '';
+    get('captcha-source-hint').textContent = 'Источник «' + sourceID + '» (' + source.path + ') не привязан к CAPTCHA.' + alternate;
+    const id = sourceID + '-captcha';
+    const existing = Object.entries(sites).find(([, item]) => item.log_sources.includes(id));
+    if (existing) {
+      get('captcha-domain-fields').hidden = true;
+      get('captcha-source-hint').textContent = 'Для этого источника уже подготовлен CAPTCHA-сайт: ' + existing[1].hosts.join(', ') + '. Используйте существующий сайт и проверьте его подключение к Nginx.';
+      get('captcha-prepare').textContent = 'Использовать существующий CAPTCHA-сайт';
+      renderCaptchaCommands(existing[0]);
+      return;
+    }
+    renderCaptchaCommands(id);
+  }
+
+  function renderCaptchaCommands(id) {
+    const variableID = id.replace(/[_-]/g, c => '_' + c.charCodeAt(0).toString(16));
+    const site = configState.config.soft_block?.sites?.[id];
+    const logSource = site?.log_sources?.[0] || id;
+    const path = configState.config.sources.find(item => item.id === logSource)?.path || '/var/log/nginx/antiddos-captcha/' + id + '.log';
+    const hasWildcard = site?.hosts?.some(host => host.startsWith('*.'));
+    const snippet = '/etc/nginx/snippets/antiddos-' + id + (hasWildcard ? '-subdomains' : '');
+    const escapedHost = (site?.hosts?.find(host => !host.startsWith('*.')) || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const hostNeedle = escapedHost || 'ВАШ_ДОМЕН';
+    const documentText =
+      '# 1. Сгенерировать Nginx-файлы для сайта ' + id + '\n' +
+      'sudo /usr/local/bin/antiddos nginx-snippet --config /etc/antiddos/config.json --site ' + id +
+      ' --output ' + snippet + ' --write\n\n' +
+      (hasWildcard ? '# При обновлении существующего сайта замените старые include на новые пути ниже. Старые файлы сохранены для отката.\n\n' : '') +
+      '# 2. Открыть главный конфиг Nginx. Внутри http { ... } вставить:\n' +
+      '# include ' + snippet + '/http-shared.conf;\n' +
+      '# include ' + snippet + '/http-site.conf;\n' +
+      '# http-shared.conf подключается один раз на весь Nginx.\n' +
+      'sudo nano /etc/nginx/nginx.conf\n\n' +
+      '# 3. Найти активный конфиг выбранного домена и открыть его через sudo nano.\n' +
+      '# Команда покажет совпадения в файлах .conf и sites-enabled. При нескольких совпадениях определите активный HTTPS server до редактирования.\n' +
+      "sudo grep -R -n -E '^[[:space:]]*server_name[[:space:]]+([^;]*[[:space:]])?" + hostNeedle + "([[:space:];]|$)' /etc/nginx/sites-enabled/ /etc/nginx/conf.d/*.conf 2>/dev/null\n\n" +
+      '# Откройте нужный файл командой sudo nano, указав путь из результата. Если совпадений несколько или нет — нужна проверка конфигурации Nginx.\n' +
+      '# 4. В HTTPS-блоке server с listen 443 ssl; и server_name ' + (site?.hosts?.find(host => !host.startsWith('*.')) || 'вашего домена') + ' вставьте только:\n' +
+      '# include ' + snippet + '/server-context.conf;\n' +
+      '# Этот include вставляется между фигурными скобками server { ... }. В HTTP-блок listen 80; его не вставляйте.\n\n' +
+      '# 5. В каждом location, где есть proxy_pass, вставьте перед proxy_pass:\n' +
+      '# include ' + snippet + '/proxy-location.conf;\n' +
+      '# В этот же location добавьте:\n' +
+      '# access_log "' + path + '" antiddos_' + id + '_' + logSource + ' if=$antiddos_' + variableID + '_host;\n' +
+      '# proxy-location.conf не вставляйте в location с fastcgi_pass.\n\n' +
+      '# 6. В каждом location, где есть fastcgi_pass, вставьте перед fastcgi_pass:\n' +
+      '# include ' + snippet + '/fastcgi-location.conf;\n' +
+      '# В этот же location добавьте ту же строку access_log из шага 5.\n' +
+      '# fastcgi-location.conf не вставляйте в location с proxy_pass.\n' +
+      '# Если в выбранном location уже есть auth_request, error_page, satisfy или add_header, остановитесь и проверьте совместимость.\n' +
+      '# Сохранение в nano: Ctrl+O, Enter; выход: Ctrl+X.\n\n' +
+      '# 7. Добавить всех фактических worker Nginx в группу checker\n' +
+      'ps -eo user:64=,comm=,args= | awk \'$2=="nginx" && /nginx: worker process/ {print $1}\' | sort -u | while IFS= read -r NGINX_WORKER; do [ -n "$NGINX_WORKER" ] && sudo usermod -a -G antiddos-check "$NGINX_WORKER"; done\n\n' +
+      '# 8. Проверить Nginx. При ошибке исправить её до перезапуска.\n' +
+      'sudo nginx -t\n\n' +
+      '# 9. После успешной проверки применить изменения.\n' +
+      'sudo systemctl restart nginx antiddos antiddos-challenge\n\n' +
+      '# Подробные замечания и пути сгенерированных файлов:\n' +
+      'sudo nano ' + snippet + '/README.txt';
+    const container = get('captcha-command');
+    const lines = documentText.split('\n');
+    const blocks = [];
+    let current = null;
+    for (const line of lines) {
+      if (/^# [0-9]+\./.test(line)) {
+        if (current) blocks.push(current);
+        current = {title: line.replace(/^# /, ''), lines: []};
+      } else if (current) current.lines.push(line);
+    }
+    if (current) blocks.push(current);
+    container.replaceChildren(...blocks.map(block => {
+      const card = document.createElement('div');
+      card.className = 'border rounded p-2 mb-2 bg-body';
+      const title = document.createElement('div');
+      title.className = 'fw-semibold mb-1';
+      title.textContent = block.title;
+      const isConfig = line => /^# (include|access_log) /.test(line);
+      const prose = block.lines.filter(line => line.startsWith('# ') && !isConfig(line)).map(line => line.slice(2));
+      const commands = block.lines.filter(line => line.trim() && !line.startsWith('# ')).join('\n').trim();
+      if (prose.length) { const note = document.createElement('div'); note.className = 'small text-body-secondary mb-1'; note.textContent = prose.join(' '); card.append(note); }
+      if (commands) {
+        const pre = document.createElement('pre'); pre.className = 'mb-1 p-2 bg-dark text-light rounded';
+        pre.style.whiteSpace = 'pre-wrap'; pre.style.overflowWrap = 'anywhere'; pre.style.wordBreak = 'break-word'; pre.style.maxWidth = '100%'; pre.style.overflowX = 'visible';
+        const code = document.createElement('code'); code.textContent = commands; pre.append(code); card.append(pre);
+        const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'btn btn-sm btn-outline-secondary'; copy.textContent = 'Скопировать команду';
+        copy.addEventListener('click', async () => { await navigator.clipboard.writeText(commands); copy.textContent = 'Скопировано'; setTimeout(() => { copy.textContent = 'Скопировать команду'; }, 1500); });
+        card.append(copy);
+      }
+      const includes = block.lines.filter(isConfig).map(line => line.slice(2));
+      if (includes.length) { const pre = document.createElement('pre'); pre.className = 'mb-1 p-2 bg-dark text-light rounded'; pre.style.whiteSpace = 'pre-wrap'; pre.style.overflowWrap = 'anywhere'; pre.style.wordBreak = 'break-word'; pre.style.maxWidth = '100%'; pre.style.overflowX = 'visible'; const code = document.createElement('code'); code.textContent = includes.join('\n'); pre.append(code); card.append(pre); const note = document.createElement('div'); note.className = 'small text-body-secondary'; note.textContent = 'Эти строки вставляются в указанный контекст Nginx; это не команды терминала.'; card.append(note); }
+      card.prepend(title);
+      return card;
+    }));
+    if (site && /^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+      const automatic = document.createElement('div');
+      automatic.className = 'border rounded p-2 mb-2';
+      const note = document.createElement('p');
+      note.textContent = 'Скопируйте команду в терминал сервера. Она сохранит резервные копии, подключит CAPTCHA и проверит Nginx. При ошибке проверки файлы восстановятся. После успешной проверки сервисы перезапустятся. При ошибке пришлите её текст в поддержку.';
+      const command = document.createElement('pre');
+      command.style.whiteSpace = 'pre-wrap';
+      command.style.overflowWrap = 'anywhere';
+      command.textContent = 'sudo python3 /usr/local/libexec/antiddos/nginx-setup.py --connect-site ' + id + ' --snippets ' + snippet + ' --apply && sudo nginx -t && sudo systemctl restart nginx antiddos antiddos-challenge';
+      const copy = document.createElement('button');
+      copy.type = 'button';
+      copy.className = 'btn btn-sm btn-outline-secondary';
+      copy.textContent = 'Скопировать команду подключения';
+      copy.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(command.textContent);
+          copy.textContent = 'Скопировано';
+        } catch {
+          copy.textContent = 'Выделите команду и скопируйте вручную';
+        }
+      });
+      const manual = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = 'Ручное подключение для администратора';
+      manual.append(summary, ...container.childNodes);
+      container.append(manual);
+      automatic.append(note, command, copy);
+      container.prepend(automatic);
+    }
   }
 
   function updateActionFields() {
@@ -218,6 +452,7 @@ function initRules(samples, sourceList) {
     const progressive = firewall && get('repeat-enabled').checked;
     get('repeat-options').hidden = !progressive;
     get('captcha-options').hidden = action !== 'soft_block';
+    if (action === 'soft_block') updateCaptchaSetup();
     get('custom-command-options').hidden = action !== 'custom';
     const permanent = get('block-duration').querySelector('option[value="permanent"]');
     if (permanent) permanent.disabled = action !== 'nftables';
@@ -225,7 +460,7 @@ function initRules(samples, sourceList) {
     const command = {
       nftables: 'nft add element inet antiddos blocked { <IP> timeout <срок> }',
       iptables: 'ipset add antiddos-blocked <IP> timeout <срок>',
-      soft_block: 'CAPTCHA-проверка через soft-block proxy; cookie TTL: ' + (get('captcha-ttl').value || '30m')
+      soft_block: 'CAPTCHA-проверка через Nginx; cookie TTL: ' + (get('captcha-ttl').value || '30m')
     }[action];
     get('action-command').hidden = !command;
     get('action-command').textContent = command ? 'Будет выполнено: ' + command : '';
@@ -307,6 +542,8 @@ function initRules(samples, sourceList) {
 
   get('enabled').addEventListener('change', updateStateLabel);
   get('action').addEventListener('change', updateActionFields);
+  get('source').addEventListener('change', updateActionFields);
+  get('captcha-ttl').addEventListener('change', updateActionFields);
   get('block-duration').addEventListener('change', updateActionFields);
   get('repeat-enabled').addEventListener('change', updateActionFields);
   get('repeat-multiplier').addEventListener('change', updateActionFields);

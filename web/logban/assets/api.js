@@ -14,6 +14,41 @@ function showRestartCommand() {
   node.append(command);
   node.hidden = false;
 }
+async function showConfigApplyStatus(state) {
+  if (!state.restart_required) {
+    showBackendStatus('');
+    return;
+  }
+  if (!state.auto_apply) {
+    showRestartCommand();
+    return;
+  }
+  showBackendStatus('Настройки сохранены. Служба применяет изменения.');
+  for (let attempt = 0; attempt < 15; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    if (configState !== state) return;
+    try {
+      const current = await requestAPI('config');
+      if (configState !== state) return;
+      if (current.config.revision !== state.config.revision) {
+        showBackendStatus('Конфигурация изменилась. Обновите страницу.');
+        return;
+      }
+      if (current.daemon_available && !current.restart_required) {
+        configState = current;
+        showBackendStatus('Настройки применены.');
+        return;
+      }
+    } catch (error) {
+      if (error.status === 401) return;
+    }
+  }
+  showBackendStatus('Настройки сохранены. Служба пока не подтвердила применение.');
+}
+function captchaSources() {
+  const sites = configState.config.soft_block?.sites || {};
+  return [...new Set(Object.values(sites).flatMap(site => site.log_sources))];
+}
 async function requestAPI(path, method='GET', data) {
   const response = await fetch('/api/'+path, {
     method, credentials:'same-origin',
@@ -38,7 +73,7 @@ async function saveConfig(change) {
   savingConfig = true;
   try {
     configState = await requestAPI('config/rules','PUT',{revision:configState.config.revision,...change});
-    if (configState.restart_required) showRestartCommand(); else showBackendStatus('');
+    void showConfigApplyStatus(configState);
     return configState;
   } catch(error) {
     if(error.status === 409) error.message = 'Настройки изменены другим пользователем. Обновите страницу перед повторным редактированием.';
@@ -66,13 +101,18 @@ async function saveRule(before, after) {
       repeat_block_multiplier:after.repeatBlockMultiplier || 1,repeat_block_max_duration:after.repeatBlockMaxDuration || ''};
     r.action = after.action;
     if(['nftables','iptables'].includes(r.action) && (!before || before.action !== after.action)) {
-      if(!confirm('После перезапуска это правило будет блокировать IP в firewall. Продолжить?')) throw new Error('Сохранение отменено.');
+      if(!confirm('После применения это правило будет блокировать IP в firewall. Продолжить?')) throw new Error('Сохранение отменено.');
       change.confirm_real_blocks = true;
     }
     if(before && before.id === after.id) change.rules[before.id] = r;
     else change.add_rules.push({...r,id:after.id,ignore_ips:before?.ignore_ips || [],methods:before?.methods || []});
-    if (after.action === 'soft_block' && after.captchaTTL && after.captchaTTL !== configState.config.soft_block?.cookie_ttl) {
-      change.cookie_ttl = after.captchaTTL;
+    if (after.action === 'soft_block') {
+      const sources = captchaSources();
+      if (!sources.length) throw new Error('Подготовьте источник и Nginx по двум шагам в разделе CAPTCHA.');
+      if (!sources.includes(after.source)) throw new Error('Выберите источник CAPTCHA: ' + sources.join(', '));
+      if (after.captchaTTL && after.captchaTTL !== configState.config.soft_block.cookie_ttl) {
+        change.cookie_ttl = after.captchaTTL;
+      }
     }
   }
   await saveConfig(change);

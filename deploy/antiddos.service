@@ -6,6 +6,7 @@ After=local-fs.target nftables.service iptables.service
 Type=simple
 User=antiddos
 Group=antiddos
+Environment=ANTIDDOS_AUTO_APPLY=1
 Environment=ANTIDDOS_CONFIG=/etc/antiddos/config.json
 EnvironmentFile=-/etc/default/antiddos
 ExecStart=/usr/local/bin/antiddos launch
