@@ -351,7 +351,21 @@ def active_https_servers(contents, hostname):
     return matches
 
 
-def plan_existing_site(contents, hostname, snippets, site_id, source_id, log_path):
+def connection_https_servers(contents, hostname, port=None):
+    matches = active_https_servers(contents, hostname)
+    if port is None and len(matches) <= 1:
+        return matches
+    port_pattern = re.compile(rf"(?:(?:\[[^]]+\]|[^:]+):)?0*{port or 443}")
+    selected = [(path, server) for path, server in matches if any(
+        directive.words[0] == "listen" and "ssl" in directive.words[2:]
+        and not directive.words[1].startswith("unix:")
+        and port_pattern.fullmatch(directive.words[1])
+        for directive in server.children
+    )]
+    return selected if selected or port is not None else matches
+
+
+def plan_existing_site(contents, hostname, snippets, site_id, source_id, log_path, https_port=None):
     """Prepare insertions for a directly declared, unambiguous HTTPS site.
 
     This function is deliberately read-only. Unsupported contexts must fail
@@ -361,9 +375,10 @@ def plan_existing_site(contents, hostname, snippets, site_id, source_id, log_pat
         raise ValueError("invalid site or source ID")
     if not str(log_path).startswith("/") or any(c in str(log_path) for c in '\n\r"\\'):
         raise ValueError("unsafe CAPTCHA log path")
-    matches = active_https_servers(contents, hostname)
+    matches = connection_https_servers(contents, hostname, https_port)
     if len(matches) != 1:
-        raise ValueError(f"expected exactly one active HTTPS server for {hostname}, found {len(matches)}")
+        port_note = f" on port {https_port}" if https_port is not None else ""
+        raise ValueError(f"expected exactly one active HTTPS server for {hostname}{port_note}, found {len(matches)}")
     site_path, server = matches[0]
     server_include = str(snippets / "server-context.conf")
     check_context([item for item in server.children
@@ -620,7 +635,7 @@ def connect_existing(files, command, args):
     snippets = Path(args.snippets)
     # Upgrades must follow the bundle already referenced by this site's
     # active server, including older installation directory conventions.
-    matches = active_https_servers(files, hosts[0])
+    matches = connection_https_servers(files, hosts[0], args.https_port)
     if len(matches) == 1:
         for directive in matches[0][1].children:
             if directive.words[0] != "include" or len(directive.words) != 2:
@@ -635,7 +650,7 @@ def connect_existing(files, command, args):
     if not re.fullmatch(r"/[A-Za-z0-9_./-]+", str(snippets)):
         raise ValueError("expected an absolute snippet directory without spaces")
     edits = plan_existing_site(files, hosts[0], snippets, site_id, sources[0],
-                               document["log_sources"][sources[0]]["path"])
+                               document["log_sources"][sources[0]]["path"], args.https_port)
     changes = {}
     for raw_path, insertions in edits.items():
         path = root_config_file(raw_path) if args.apply else active_config_file(raw_path)
@@ -721,6 +736,7 @@ def main():
     parser.add_argument("--connect-site", help="plan connection of an existing LogBan CAPTCHA site")
     parser.add_argument("--connect-all", action="store_true", help="connect all configured CAPTCHA sites")
     parser.add_argument("--logban-config", default="/etc/antiddos/config.json")
+    parser.add_argument("--https-port", type=int, help="target TLS port for --connect-site")
     parser.add_argument("--snippets", help="absolute directory for the site's generated snippets")
     parser.add_argument("--apply", action="store_true", help="write and validate the connection plan")
     parser.add_argument("output_file", nargs="?", type=Path, help="write JSON to this file")
@@ -730,6 +746,8 @@ def main():
         parser.error("use only one of --connect-site and --connect-all")
     if args.connect_site and not args.snippets:
         parser.error("--connect-site requires --snippets")
+    if args.https_port is not None and (not args.connect_site or not 1 <= args.https_port <= 65535):
+        parser.error("--https-port requires --connect-site and a port from 1 to 65535")
     if args.output_file and args.output:
         parser.error("specify the output file either as an argument or with -o")
     output = args.output_file or args.output

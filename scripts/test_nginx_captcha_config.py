@@ -124,6 +124,31 @@ http {{
         assert str(active / "site.conf") in result.stdout, result.stdout
         assert str(inactive) not in result.stdout, result.stdout
         assert (active / "site.conf").read_text() == vhost
+        preview = [sys.executable, "-B", discovery.__file__, "-p", directory + "/", "-c",
+                   str(nginx_config), "--connect-site", "quickstart", "--logban-config",
+                   str(daemon), "--snippets", str(snippets), "--https-port", "18443"]
+        site_file = active / "site.conf"
+        panel_file = active / "admin.conf"
+        public = vhost
+        panel = vhost.replace("127.0.0.1:18443 ssl", "127.0.0.1:17002 ssl")
+        standard = vhost.replace("127.0.0.1:18443 ssl", "443 ssl")
+        for listen in ("443", "127.0.0.1:443", "[::1]:443"):
+            public_443 = standard.replace("listen 443", f"listen {listen}")
+            in_memory = {str(nginx_config): config[:start] + public_443 + panel + "}\n"}
+            matches = discovery.connection_https_servers(in_memory, "example.test")
+            assert len(matches) == 1 and any(item.words == ["listen", listen, "ssl"] for item in matches[0][1].children)
+        site_file.write_text(public)
+        panel_file.write_text(panel)
+        distinct_ports = subprocess.run(preview, capture_output=True, text=True)
+        assert distinct_ports.returncode == 0, distinct_ports.stderr
+        assert str(site_file) in distinct_ports.stdout and str(panel_file) not in distinct_ports.stdout
+        assert site_file.read_text() == public and panel_file.read_text() == panel
+        panel_file.write_text(public.replace("127.0.0.1:18443", "127.0.0.2:18443"))
+        same_port = subprocess.run(preview, capture_output=True, text=True)
+        assert same_port.returncode != 0 and "found 2" in same_port.stderr, same_port
+        print("PASS default selection prefers port 443; real Nginx preview selects an explicit port and rejects ambiguity")
+        site_file.write_text(vhost)
+        panel_file.unlink()
         backup = root / "backup"
         backup.mkdir()
         main_text = nginx_config.read_text()
