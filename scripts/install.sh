@@ -32,6 +32,7 @@ log_file_override=""
 ssh_log_file=""
 release_version="latest"
 start_service=1
+skip_nginx_setup=0
 install_web=0
 install_soft_block=0
 auto_captcha=0
@@ -65,6 +66,7 @@ Options:
   --ssh-log-file PATH  Use this SSH syslog file on first install
   --version TAG    Install a specific release, for example v0.1.0
   --no-start       Install files without enabling or starting the service
+  --skip-nginx-setup  Install CAPTCHA components without applying Nginx configuration
   --web            Install the localhost web UI and create the initial admin
   --registration-preview  Show the registration questions and final summary without installing anything
   --soft-block     Install the checker explicitly (also included by supported Quick Start installs)
@@ -481,6 +483,10 @@ while (($# > 0)); do
             ;;
         --no-start)
             start_service=0
+            shift
+            ;;
+        --skip-nginx-setup)
+            skip_nginx_setup=1
             shift
             ;;
         -h|--help)
@@ -906,7 +912,7 @@ if [[ ! -s "$config_path" ]]; then
     fail "${config_path} is empty; refusing to start with a broken preserved configuration. Restore it from a backup, then rerun the installer"
 fi
 
-if ((auto_captcha)) && [[ -f "${build_dir}/discover-nginx-domains.py" ]] &&
+if ((auto_captcha && !skip_nginx_setup)) && [[ -f "${build_dir}/discover-nginx-domains.py" ]] &&
     command -v nginx >/dev/null && systemctl is-active --quiet nginx.service; then
     provisioner="${build_dir}/discover-nginx-domains.py"
     if grep -Fq -- '--provision-captcha' "$provisioner"; then
@@ -925,7 +931,7 @@ if ((install_soft_block)) && [[ -f "${build_dir}/discover-nginx-domains.py" ]]; 
     install -o root -g root -m 0644 "${build_dir}/discover-nginx-domains.py" /usr/local/libexec/antiddos/nginx-setup.py
 fi
 
-if ((install_soft_block && start_service && !captcha_prepared)) && [[ -f "${build_dir}/discover-nginx-domains.py" ]] &&
+if ((install_soft_block && start_service && !captcha_prepared && !skip_nginx_setup)) && [[ -f "${build_dir}/discover-nginx-domains.py" ]] &&
     command -v nginx >/dev/null && systemctl is-active --quiet nginx.service &&
     python3 - "$config_path" <<'PYTHON'
 import json, sys
