@@ -259,8 +259,6 @@ def inventory(contents, prefix, access_default, error_default):
 
 
 CAPTCHA_SOURCE = "nginx_captcha"
-CAPTCHA_LOG = Path("/var/log/nginx/antiddos-captcha/quickstart.log")
-CAPTCHA_FORMAT = '$remote_addr [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $antiddos_response_origin'
 
 
 def one(items, name):
@@ -502,23 +500,6 @@ def plan_existing_site(contents, hostname, snippets, site_id, source_id, log_pat
         insertion = ""
         if not any(item.words == ["include", location_include] for item in location.children):
             insertion += f"\n        include {location_include};"
-        format_name = f"antiddos_{site_id}_{source_id}"
-        local_logs = [item for item in location.children if item.words[0] == "access_log"]
-        active_logs = local_logs or inherited
-        if not active_logs or any(item.words[1] == "off" for item in active_logs):
-            raise ValueError(f"cannot preserve existing access_log in protected location {location.words[-1]}")
-        existing_log = [item for item in local_logs if item.words[1] == str(log_path)]
-        if existing_log:
-            if not all(item.words == ["access_log", str(log_path), format_name,
-                                      f"if=$antiddos_{variable}_host"] for item in existing_log):
-                raise ValueError(f"existing CAPTCHA log has incompatible format or condition: {existing_log[0].words!r}")
-        else:
-            if not local_logs:
-                insertion += "".join("\n        " + " ".join(item.raw_words) + ";"
-                                     for item in inherited)
-            # The CAPTCHA source carries response_origin; this conditional log
-            # is required for analysis and is scoped to the protected location.
-            insertion += f'\n        access_log "{log_path}" {format_name} if=$antiddos_{variable}_host;'
         if insertion:
             edits[site_path].append((location.block_start, insertion))
         selected += 1
@@ -585,14 +566,8 @@ def captcha_edits(root_path, http, site_path, server, location, host, inherited_
                              f"\n    map $host ${variable} {{ default 0; {host} 1; }}"
                              f"\n    include {snippets}/http-shared.conf;\n    include {snippets}/http-site.conf;"))
     edits[site_path].append((server.block_start, f"\n    include {snippets}/server-context.conf;"))
-    business_logs = [item for item in location.children if item.words[0] == "access_log"]
-    preserved = "" if business_logs else "".join(
-        "\n        " + " ".join(item.raw_words) + ";" for item in inherited_logs
-    )
-    format_name = f"antiddos_{site_id}_{source_id}"
-    captcha_log = f'\n        access_log "{log_path}" {format_name} if=${variable};'
     edits[site_path].append((location.block_start,
-                             f"{preserved}{captcha_log}\n        include {snippets}/proxy-location.conf;"))
+                             "\n        include " + str(snippets / "proxy-location.conf") + ";"))
     return edits
 
 
@@ -605,15 +580,15 @@ def provision_captcha(contents, nginx, config, binary, service_user):
     original_config = config.read_text()
     document = json.loads(original_config)
     sources = document.get("log_sources")
-    if not sources or document.get("soft_block") or CAPTCHA_SOURCE in sources:
-        raise ValueError("automatic CAPTCHA needs a fresh named-source configuration")
-    source_id = CAPTCHA_SOURCE
-    if trusted_path(CAPTCHA_LOG.parent) != CAPTCHA_LOG.parent or CAPTCHA_LOG.exists() or CAPTCHA_LOG.is_symlink():
-        raise ValueError("dedicated CAPTCHA log path must be unused in a trusted directory")
+    if not sources or document.get("soft_block"):
+        raise ValueError("automatic CAPTCHA needs an existing named backend source")
+    source_id = next(iter(sources))
+    source = sources[source_id]
+    if not isinstance(source, dict) or source.get("format") != "nginx_custom" or "$antiddos_response_origin" not in source.get("log_format", ""):
+        raise ValueError("automatic CAPTCHA requires an nginx_custom backend source containing $antiddos_response_origin")
     document["soft_block"] = {"cookie_ttl": "30m", "sites": {
         "quickstart": {"hosts": [host], "log_sources": [source_id]},
     }}
-    sources[source_id] = {"path": str(CAPTCHA_LOG), "format": "nginx_custom", "log_format": CAPTCHA_FORMAT}
     document["engine"]["rules"].append({
         "id": "captcha-homepage", "action": "dry_run", "log_source": source_id,
         "path_regex": "^/$", "window": "5s", "threshold": 10, "group_by": "ip",
@@ -623,7 +598,7 @@ def provision_captcha(contents, nginx, config, binary, service_user):
         raise ValueError("automatic CAPTCHA expects /etc/nginx/nginx.conf")
     snippets = nginx_root / "antiddos-quickstart"
     edits = captcha_edits(root_path, http, site_path, server, location, host, inherited_logs,
-                          snippets, CAPTCHA_LOG, source_id)
+                          snippets, Path(source["path"]), source_id)
     originals = {}
     replacements = {}
     for raw_path, insertions in edits.items():
@@ -642,7 +617,6 @@ def provision_captcha(contents, nginx, config, binary, service_user):
     changed = []
     config_written = False
     nginx_restarted = False
-    log_created = False
     group_added = False
     try:
         stage = snippets / "staged.json"
@@ -664,13 +638,7 @@ def provision_captcha(contents, nginx, config, binary, service_user):
                 raise ValueError(f"Nginx configuration changed during provisioning: {path}")
             atomic_text(path, replacements[path], metadata)
             changed.append(path)
-        with CAPTCHA_LOG.open("xb") as output:
-            log_created = True
-            os.fchown(output.fileno(), 0, config_stat.st_gid)
-            os.fchmod(output.fileno(), 0o640)
         subprocess.run([nginx, "-t"], check=True)
-        for flag in ("-r", "-x"):
-            subprocess.run(["runuser", "-u", service_user, "--", "test", flag, str(CAPTCHA_LOG.parent)], check=True)
         primary_group = pwd.getpwnam(worker).pw_gid
         check_group = grp.getgrnam("antiddos-check").gr_gid
         if check_group not in os.getgrouplist(worker, primary_group):
@@ -692,8 +660,6 @@ def provision_captcha(contents, nginx, config, binary, service_user):
             subprocess.run(["gpasswd", "-d", worker, "antiddos-check"], check=True, stdout=subprocess.DEVNULL)
         if nginx_restarted:
             subprocess.run(["systemctl", "restart", "nginx.service"], check=True)
-        if log_created:
-            CAPTCHA_LOG.unlink()
         shutil.rmtree(snippets)
         raise
     print(f"CAPTCHA prepared for {host}; choose log source {source_id} in the rules UI.")

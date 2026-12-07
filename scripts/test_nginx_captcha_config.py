@@ -53,7 +53,8 @@ http {{
                                                protected_paths=["^/$"])
         assert sum(len(items) for items in planned.values()) == 4
         assert sum("proxy-location.conf" in insertion for _, insertion in planned[str(nginx_config)]) == 1
-        assert sum("antiddos_quickstart_web" in insertion for _, insertion in planned[str(nginx_config)]) == 1
+        assert not any("antiddos_quickstart_web" in insertion
+                       for _, insertion in planned[str(nginx_config)])
         try:
             discovery.plan_existing_site({str(nginx_config): multi}, "example.test",
                                          snippets, "quickstart", "web", log_path,
@@ -73,7 +74,8 @@ http {{
         vhost_edits = selective[str(nginx_config)]
         assert all("/assets/" not in insertion for _, insertion in vhost_edits)
         assert sum("proxy-location.conf" in insertion for _, insertion in vhost_edits) == 1
-        assert sum("antiddos_quickstart_web" in insertion for _, insertion in vhost_edits) == 1
+        assert not any("antiddos_quickstart_web" in insertion
+                       for _, insertion in vhost_edits)
         prefix_config = multi.replace(
             "        location = / {",
             "        location /api/ { proxy_pass http://127.0.0.1:18444; }\n        location = / {",
@@ -83,7 +85,8 @@ http {{
                                                     protected_paths=["/api/"])
         prefix_insertions = [insertion for _, insertion in prefix_plan[str(nginx_config)]]
         assert sum("proxy-location.conf" in insertion for insertion in prefix_insertions) == 1
-        assert sum("antiddos_quickstart_web" in insertion for insertion in prefix_insertions) == 1
+        assert not any("antiddos_quickstart_web" in insertion
+                       for insertion in prefix_insertions)
         front_controller = config.replace(
             "        location = / {\n            proxy_pass http://127.0.0.1:18444;\n        }",
             "        location / { try_files $uri /index.php$is_args$args; }\n"
@@ -96,9 +99,9 @@ http {{
         assert not any("http-location.conf" in insertion for _, insertion in front_plan[str(nginx_config)])
         for offset, insertion in sorted(planned[str(nginx_config)], reverse=True):
             multi = multi[:offset] + insertion + multi[offset:]
-        assert multi.count(f"access_log {root / 'business.log'} combined;") == 2
-        assert any('antiddos_quickstart_web if=$antiddos_quickstart_host' in insertion
-                   for _, insertion in planned[str(nginx_config)])
+        assert multi.count(f"access_log {root / 'business.log'} combined;") == 1
+        assert not any('antiddos_quickstart_web if=$antiddos_quickstart_host' in insertion
+                       for _, insertion in planned[str(nginx_config)])
         already_connected = multi
         already_files = {str(nginx_config): already_connected,
                          str(snippets / "http-shared.conf"): "map $sent_http_x_antiddos_response_origin $antiddos_response_origin { default application; }\n",
@@ -113,8 +116,8 @@ http {{
         updated = config
         for offset, text in sorted(edits[str(nginx_config)], reverse=True):
             updated = updated[:offset] + text + updated[offset:]
-        assert updated.count(f"access_log {root / 'business.log'} combined;") == 2
-        assert f'access_log "{log_path}" antiddos_quickstart_web if=$antiddos_quickstart_log;' in updated
+        assert updated.count(f"access_log {root / 'business.log'} combined;") == 1
+        assert f'access_log "{log_path}" antiddos_quickstart_web' not in updated
         nginx_config.write_text(updated)
         daemon = root / "daemon.json"
         daemon.write_text(json.dumps({

@@ -71,7 +71,7 @@ python3 tests/integration/softblock/wildcard_nginx.py /tmp/logban-quickstart-cli
 | Обычный GET на `city.example.test/protected` до правила | 200 | 200 |
 | GET на `city.example.test/trigger?captcha-test=isolated` | 200, затем срабатывание правила | 200, решение появилось в checker |
 | GET после срабатывания на `example.test`, `city.example.test`, `deep.city.example.test` | 429 со страницей CAPTCHA | 429 со страницей CAPTCHA для каждого |
-| GET на `evil-example.test`, `other.test` в том же server | 200 и отсутствие записи в CAPTCHA-журнале | 200, записи с тестовыми маркерами отсутствуют |
+| GET на `evil-example.test`, `other.test` в том же server | 200 и отсутствие записи в защищённом backend-журнале | 200, записи с тестовыми маркерами отсутствуют |
 | FastCGI: `/php/page?before=1` до правила и `/php/page?after=1` после | 200 до правила, 429 после | 200 до, 429 после; `other.test` — 200 |
 | Браузер: пройти CAPTCHA на `city.example.test/protected?a=1%2B2` | возврат на исходный URL с query | проверка 303, исходный URL и содержимое приложения восстановлены |
 | Перезагрузить тот же URL в пределах допуска | 200 без CAPTCHA | 200 |

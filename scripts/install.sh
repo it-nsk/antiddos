@@ -743,7 +743,7 @@ if ((use_local_build)); then
         install -m 0644 "${script_dir}/discover-nginx-domains.py" "${build_dir}/discover-nginx-domains.py"
     fi
     if ((install_soft_block)); then
-        for payload in antiddos-challenge.service antiddos-soft-block.conf antiddos-captcha.logrotate; do
+        for payload in antiddos-challenge.service antiddos-soft-block.conf; do
             [[ -f "${checkout_dir}/deploy/${payload}" ]] || fail "local checkout is missing deploy/${payload}"
             install -m 0644 "${checkout_dir}/deploy/${payload}" "${build_dir}/${payload}"
         done
@@ -774,7 +774,7 @@ elif [[ -n "$ssh_log_file" ]]; then
     fail "this release does not support --ssh-log-file"
 fi
 if ((install_soft_block)); then
-    for payload in antiddos-challenge.service antiddos-soft-block.conf antiddos-captcha.logrotate; do
+    for payload in antiddos-challenge.service antiddos-soft-block.conf; do
         [[ -f "${build_dir}/${payload}" ]] || fail "installation payload is missing ${payload}"
     done
 fi
@@ -825,25 +825,6 @@ if ((install_soft_block)); then
                 echo "      Nginx worker $nginx_worker is in $challenge_group; restart Nginx when applying CAPTCHA configuration."
             fi
         done
-    fi
-    if [[ -d /var/log/nginx && ! -L /var/log/nginx ]]; then
-        captcha_log_dir=/var/log/nginx/antiddos-captcha
-        [[ ! -L "$captcha_log_dir" ]] || fail "refusing symlink CAPTCHA log directory $captcha_log_dir"
-        if [[ -e "$captcha_log_dir" ]]; then
-            [[ -d "$captcha_log_dir" && "$(stat -c '%U:%G:%a' "$captcha_log_dir")" == "root:${service_group}:2750" ]] || fail "existing $captcha_log_dir has unexpected ownership or mode; inspect it before continuing"
-        else
-            install -d -o root -g "$service_group" -m 2750 "$captcha_log_dir"
-        fi
-        if [[ ! -e /etc/logrotate.d/antiddos-captcha && ! -L /etc/logrotate.d/antiddos-captcha ]]; then
-            install -o root -g root -m 0644 "${build_dir}/antiddos-captcha.logrotate" /etc/logrotate.d/antiddos-captcha
-        elif ! cmp -s "${build_dir}/antiddos-captcha.logrotate" /etc/logrotate.d/antiddos-captcha; then
-            fail "existing /etc/logrotate.d/antiddos-captcha differs; review it before continuing"
-        fi
-        if ! runuser -u "$service_user" -- test -x /var/log/nginx; then
-            echo "      [WARN] $service_user cannot traverse /var/log/nginx; CAPTCHA log reading needs operator access setup." >&2
-        fi
-    else
-        echo "      [WARN] /var/log/nginx is missing or a symlink; CAPTCHA log directory was not prepared." >&2
     fi
 fi
 

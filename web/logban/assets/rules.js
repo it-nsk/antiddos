@@ -54,11 +54,9 @@ function initRules(samples, sourceList) {
       finally { get('captcha-prepare').disabled = false; }
       return;
     }
-    const existing = Object.entries(configState.config.soft_block?.sites || {}).find(([, site]) => site.log_sources.includes(source + '-captcha'));
+    const existing = Object.entries(configState.config.soft_block?.sites || {}).find(([, site]) => site.log_sources.includes(source));
     if (existing) {
-      const newSource = source + '-captcha';
-      if (![...get('source').options].some(o => o.value === newSource)) get('source').add(new Option(newSource, newSource));
-      get('source').value = newSource;
+      get('source').value = source;
       updateCaptchaSetup();
       status.textContent = 'Выбран существующий сайт: ' + existing[1].hosts.join(', ') + '. Проверьте подключение Nginx и сохраните правило.';
       return;
@@ -67,9 +65,7 @@ function initRules(samples, sourceList) {
     get('captcha-prepare').disabled = true;
     try {
       await saveConfig({prepare_captcha:{source, host, cookie_ttl:get('captcha-ttl').value, include_subdomains:get('captcha-subdomains').checked}});
-      const newSource = source + '-captcha';
-      if (![...get('source').options].some(o => o.value === newSource)) get('source').add(new Option(newSource, newSource));
-      get('source').value = newSource;
+      get('source').value = source;
       updateCaptchaSetup();
       status.textContent = 'Конфигурация сохранена. Выполните команды ниже, затем сохраните правило.';
       get('captcha-prepare').hidden = true;
@@ -314,7 +310,7 @@ function initRules(samples, sourceList) {
       get('captcha-source-hint').textContent = 'Выберите источник access log.';
       return;
     }
-    if (!['nginx_combined', 'nginx_custom'].includes(source.format)) {
+    if (source.format !== 'nginx_custom' || !source.log_format?.includes('$antiddos_response_origin')) {
       get('captcha-setup').hidden = true;
       get('captcha-source-hint').textContent = 'Источник «' + sourceID + '» имеет формат ' + source.format + '. Выберите источник HTTP access log.';
       return;
@@ -322,8 +318,7 @@ function initRules(samples, sourceList) {
     const availableSources = captchaSources();
     const alternate = availableSources.length ? ' Для уже подключённого сайта выберите ' + availableSources.join(', ') + '.' : '';
     get('captcha-source-hint').textContent = 'Источник «' + sourceID + '» (' + source.path + ') не привязан к CAPTCHA.' + alternate;
-    const id = sourceID + '-captcha';
-    const existing = Object.entries(sites).find(([, item]) => item.log_sources.includes(id));
+    const existing = Object.entries(sites).find(([, item]) => item.log_sources.includes(sourceID));
     if (existing) {
       get('captcha-domain-fields').hidden = true;
       get('captcha-source-hint').textContent = 'Для этого источника уже подготовлен CAPTCHA-сайт: ' + existing[1].hosts.join(', ') + '. Используйте существующий сайт и проверьте его подключение к Nginx.';
@@ -331,14 +326,14 @@ function initRules(samples, sourceList) {
       renderCaptchaCommands(existing[0]);
       return;
     }
-    renderCaptchaCommands(id);
+    renderCaptchaCommands(sourceID);
   }
 
   function renderCaptchaCommands(id) {
     const variableID = id.replace(/[_-]/g, c => '_' + c.charCodeAt(0).toString(16));
     const site = configState.config.soft_block?.sites?.[id];
     const logSource = site?.log_sources?.[0] || id;
-    const path = configState.config.sources.find(item => item.id === logSource)?.path || '/var/log/nginx/antiddos-captcha/' + id + '.log';
+    const path = configState.config.sources.find(item => item.id === logSource)?.path || '';
     const hasWildcard = site?.hosts?.some(host => host.startsWith('*.'));
     const snippet = '/etc/nginx/snippets/antiddos-' + id + (hasWildcard ? '-subdomains' : '');
     const escapedHost = (site?.hosts?.find(host => !host.startsWith('*.')) || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -363,11 +358,11 @@ function initRules(samples, sourceList) {
       '# 5. Выберите только нужный динамический location (например, обработчик страницы/приложения). Не добавляйте CAPTCHA в location для статики, health-check, служебных URL и маршрутов, которые должны оставаться публичными.\n' +
       '# Если выбранный маршрут использует proxy_pass, вставьте перед proxy_pass:\n' +
       '# include ' + snippet + '/proxy-location.conf;\n' +
-      '# В этот же location добавьте CAPTCHA access_log из README.txt; если обычный access_log наследуется от server/http, повторите его здесь.\n' +
+      '# Используйте существующий backend access_log; отдельный CAPTCHA access_log не добавляйте.\n' +
       '# proxy-location.conf не вставляйте в location с fastcgi_pass.\n\n' +
       '# Если выбранный маршрут использует fastcgi_pass, используйте вместо proxy include:\n' +
       '# include ' + snippet + '/fastcgi-location.conf;\n' +
-      '# В этот же location добавьте CAPTCHA access_log из README.txt; если обычный access_log наследуется от server/http, повторите его здесь.\n' +
+      '# Используйте существующий backend access_log; отдельный CAPTCHA access_log не добавляйте.\n' +
       '# fastcgi-location.conf не вставляйте в location с proxy_pass.\n' +
       '# Если в выбранном location уже есть auth_request, error_page, satisfy или add_header, остановитесь и проверьте совместимость.\n' +
       '# Сохранение в nano: Ctrl+O, Enter; выход: Ctrl+X.\n\n' +

@@ -1,7 +1,7 @@
 {
   "log_sources": {
     "web": {
-      "path": "/var/log/nginx/example-captcha.log",
+      "path": "/var/log/nginx/example-access.log",
       "format": "nginx_custom",
       "log_format": "$remote_addr [$time_local] \"$request\" $status $body_bytes_sent \"$http_referer\" \"$http_user_agent\" $antiddos_response_origin"
     }

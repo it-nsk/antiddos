@@ -296,32 +296,17 @@ func (s *Service) Save(update Update) (Document, error) {
 				break
 			}
 		}
-		if selected == nil || (selected.Format != config.LogFormatNginxCombined && selected.Format != config.LogFormatNginxCustom) {
-			return Document{}, fmt.Errorf("select an existing HTTP access log source")
+		if selected == nil || selected.Format != config.LogFormatNginxCustom || !strings.Contains(selected.LogFormat, "$antiddos_response_origin") {
+			return Document{}, fmt.Errorf("select an existing nginx_custom source containing $antiddos_response_origin")
 		}
-		// A normal source creates its companion <source>-captcha source/site.
-		// When the UI is editing an already prepared CAPTCHA source, update that
-		// existing pair instead of reporting that it already exists.
-		id := prep.Source + "-captcha"
-		updating := strings.HasSuffix(prep.Source, "-captcha")
-		if updating {
-			id = prep.Source
-		}
-		if len(id) > 64 {
-			return Document{}, fmt.Errorf("source ID too long for CAPTCHA setup")
-		}
+		// CAPTCHA reuses the selected backend source. Nginx must already emit
+		// response_origin in that source; no extra CAPTCHA access log is created.
+		id := prep.Source
 		var sources map[string]json.RawMessage
 		if err := json.Unmarshal(raw["log_sources"], &sources); err != nil || sources == nil {
 			return Document{}, fmt.Errorf("CAPTCHA setup requires named log sources")
 		}
-		if _, ok := sources[id]; ok && !updating {
-			return Document{}, fmt.Errorf("log source %q already exists", id)
-		}
-		if _, ok := sources[id]; !ok {
-			entry := map[string]string{"path": "/var/log/nginx/antiddos-captcha/" + id + ".log", "format": config.LogFormatNginxCustom, "log_format": `$remote_addr [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $antiddos_response_origin`}
-			sources[id], _ = json.Marshal(entry)
-		}
-		raw["log_sources"], _ = json.Marshal(sources)
+		_ = sources
 		var soft map[string]json.RawMessage
 		if len(raw["soft_block"]) > 0 {
 			if err := json.Unmarshal(raw["soft_block"], &soft); err != nil {
@@ -340,23 +325,14 @@ func (s *Service) Save(update Update) (Document, error) {
 		if sites == nil {
 			sites = map[string]json.RawMessage{}
 		}
-		if _, ok := sites[id]; ok && !updating {
+		if _, ok := sites[id]; ok {
 			return Document{}, fmt.Errorf("CAPTCHA site %q already exists", id)
 		}
 		hosts := []string{prep.Host}
 		if prep.IncludeSubdomains {
 			hosts = append(hosts, "*."+prep.Host)
 		}
-		if existing, ok := sites[id]; ok && updating {
-			var site map[string]json.RawMessage
-			if err := json.Unmarshal(existing, &site); err != nil {
-				return Document{}, fmt.Errorf("CAPTCHA site %q is invalid", id)
-			}
-			site["hosts"], _ = json.Marshal(hosts)
-			sites[id], _ = json.Marshal(site)
-		} else {
-			sites[id], _ = json.Marshal(map[string]any{"hosts": hosts, "log_sources": []string{id}})
-		}
+		sites[id], _ = json.Marshal(map[string]any{"hosts": hosts, "log_sources": []string{id}})
 		soft["sites"], _ = json.Marshal(sites)
 		soft["cookie_ttl"], _ = json.Marshal(prep.CookieTTL)
 		raw["soft_block"], _ = json.Marshal(soft)
