@@ -168,6 +168,30 @@ http {{
             assert "no exact Nginx application location" in str(error)
         else:
             raise AssertionError("static-only site unexpectedly received CAPTCHA checker")
+        stale_static = static_candidate.replace(f"root {root};", f"root {root};\n            include {snippets}/proxy-location.conf;")
+        try:
+            discovery.plan_existing_site({str(nginx_config): stale_static}, "example.test",
+                                         snippets, "quickstart", "web", root / "business.log",
+                                         protected_paths=["^/$"])
+        except ValueError as error:
+            assert "no exact Nginx application location" in str(error)
+        else:
+            raise AssertionError("static-only stale location unexpectedly accepted")
+        mixed_stale = multi.replace("        location = /assets/app.js { root /srv/www; }",
+                                    "        location = /assets/app.js {\n            include " + str(snippets / "proxy-location.conf") + ";\n            root /srv/www;\n        }")
+        migration_files = {str(nginx_config): mixed_stale,
+                           str(snippets / "http-shared.conf"): "map $sent_http_x_antiddos_response_origin $antiddos_response_origin { default application; }\n",
+                           str(snippets / "http-site.conf"): "log_format antiddos_quickstart_web '$remote_addr $antiddos_response_origin';\n",
+                           str(snippets / "server-context.conf"): "# Include inside each matching HTTPS server block for site quickstart.\n"}
+        migration = discovery.plan_existing_site(migration_files, "example.test",
+                                                  snippets, "quickstart", "web", root / "business.log")
+        migrated = discovery.apply_location_plan(mixed_stale, migration[str(nginx_config)], snippets)
+        assert "/assets/app.js {\n            include" not in migrated
+        assert migrated.count(str(snippets / "proxy-location.conf")) == 1
+        quantifier = "location ~ ^/item/[0-9]{1,2}$ {\n    include " + str(snippets / "proxy-location.conf") + ";\n    root /srv/www;\n}\n"
+        quantifier_out = discovery.apply_location_plan(quantifier, [(0, "\n    include " + str(snippets / "fastcgi-location.conf") + ";\n")], snippets)
+        assert str(snippets / "proxy-location.conf") not in quantifier_out
+        assert str(snippets / "fastcgi-location.conf") in quantifier_out
         print("PASS real nginx -t for uWSGI, SCGI and memcached; static root stays unprotected")
         for unsupported in (
             config.replace("server_name example.test", "server_name example.test *.example.test"),

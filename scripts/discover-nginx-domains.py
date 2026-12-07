@@ -507,6 +507,30 @@ def plan_existing_site(contents, hostname, snippets, site_id, source_id, log_pat
         raise ValueError("no exact Nginx application location matches the CAPTCHA rule path; add an exact location or pass --location")
     return edits
 
+def apply_location_plan(original, insertions, snippets):
+    include_pattern = re.compile(r"(?m)^[ \t]*include[ \t]+" + re.escape(str(snippets)) +
+                                 r"/(?:proxy|fastcgi|http)-location\.conf;[ \t]*(?:\n|$)")
+    edits = []
+    # Mask quoted text, comments and regex quantifiers before balancing braces;
+    # Nginx location regexes commonly contain `{1,2}` which is not a block.
+    scan = re.sub(r"\{[0-9]+(?:,[0-9]*)?\}", lambda m: " " * len(m.group(0)), original)
+    scan = re.sub(r"(?m)#.*$|\"(?:\\.|[^\"])*\"|'(?:\\.|[^'])*'", lambda m: " " * len(m.group(0)), scan)
+    for match in re.finditer(r"(?m)^\s*location\b[^\{]*\{", scan):
+        depth, end = 1, match.end()
+        while end < len(scan) and depth:
+            if scan[end] == "{": depth += 1
+            elif scan[end] == "}": depth -= 1
+            end += 1
+        body = original[match.end():end]
+        if re.search(r"\b(?:proxy_pass|fastcgi_pass|uwsgi_pass|scgi_pass|memcached_pass)\b", body):
+            continue
+        edits.extend((item.start(), item.end(), "") for item in include_pattern.finditer(original, match.end(), end))
+    edits.extend((offset, offset, insertion) for offset, insertion in insertions)
+    candidate = original
+    for start, end, replacement in sorted(edits, key=lambda item: item[0], reverse=True):
+        candidate = candidate[:start] + replacement + candidate[end:]
+    return candidate
+
 
 def trusted_path(path):
     resolved = Path(path).resolve(strict=True)
@@ -703,9 +727,7 @@ def connect_existing(files, command, args):
         original = path.read_bytes().decode("utf-8", "surrogateescape")
         if original.rstrip("\n") != files[raw_path].rstrip("\n") or path in changes:
             raise ValueError(f"configuration changed during discovery or is aliased: {path}")
-        candidate = original
-        for offset, insertion in sorted(insertions, reverse=True):
-            candidate = candidate[:offset] + insertion + candidate[offset:]
+        candidate = apply_location_plan(original, insertions, snippets)
         changes[path] = (original, candidate, path.stat())
         print(f"{path}: {len(insertions)} insertion(s)")
     if not args.apply:
