@@ -505,6 +505,7 @@ def plan_existing_site(contents, hostname, snippets, site_id, source_id, log_pat
         selected += 1
     if not selected:
         raise ValueError("no exact Nginx application location matches the CAPTCHA rule path; add an exact location or pass --location")
+    edits.setdefault(site_path, [])
     return edits
 
 def apply_location_plan(original, insertions, snippets):
@@ -728,6 +729,8 @@ def connect_existing(files, command, args):
         if original.rstrip("\n") != files[raw_path].rstrip("\n") or path in changes:
             raise ValueError(f"configuration changed during discovery or is aliased: {path}")
         candidate = apply_location_plan(original, insertions, snippets)
+        if candidate == original:
+            continue
         changes[path] = (original, candidate, path.stat())
         print(f"{path}: {len(insertions)} insertion(s)")
     if not args.apply:

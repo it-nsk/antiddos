@@ -188,6 +188,13 @@ http {{
         migrated = discovery.apply_location_plan(mixed_stale, migration[str(nginx_config)], snippets)
         assert "/assets/app.js {\n            include" not in migrated
         assert migrated.count(str(snippets / "proxy-location.conf")) == 1
+        already_all = mixed_stale.replace("location = / { proxy_pass", "location = / {\n            include " + str(snippets / "proxy-location.conf") + ";\n            proxy_pass")
+        already_plan = discovery.plan_existing_site(migration_files | {str(nginx_config): already_all}, "example.test",
+                                                     snippets, "quickstart", "web", root / "business.log")
+        assert str(nginx_config) in already_plan
+        already_migrated = discovery.apply_location_plan(already_all, already_plan[str(nginx_config)], snippets)
+        assert "/assets/app.js {\n            include" not in already_migrated
+        assert already_migrated.count(str(snippets / "proxy-location.conf")) == 1
         quantifier = "location ~ ^/item/[0-9]{1,2}$ {\n    include " + str(snippets / "proxy-location.conf") + ";\n    root /srv/www;\n}\n"
         quantifier_out = discovery.apply_location_plan(quantifier, [(0, "\n    include " + str(snippets / "fastcgi-location.conf") + ";\n")], snippets)
         assert str(snippets / "proxy-location.conf") not in quantifier_out
