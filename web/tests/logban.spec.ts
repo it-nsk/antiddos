@@ -74,6 +74,19 @@ test('rule edits persist on backend and after reload; server validation stays vi
  config=await (await page.request.get('/api/config')).json();
  expect(config.config.rules.find((r:any)=>r.id==='homepage').path_regex).toBe('^/persisted$');
 });
+test('custom CAPTCHA TTL is shown when editing a soft-block rule',async({page})=>{
+ await page.route('**/api/config',async route=>{
+  const response=await route.fetch();const body=await response.json();
+  body.config.block_mode='hybrid';
+  body.config.soft_block={cookie_ttl:'1m',sites:{main:{hosts:['example.test'],log_sources:['main']}}};
+  body.config.rules=body.config.rules.map((rule:any,index:number)=>index===0?{...rule,action:'soft_block'}:rule);
+  body.daemon.block_mode='hybrid';
+  await route.fulfill({response,json:body});
+ });
+ await login(page);await page.goto('/#rules');
+ await page.getByRole('button',{name:'Редактировать homepage',exact:true}).click();
+ await expect(page.getByLabel('TTL прохождения CAPTCHA',{exact:true})).toHaveValue('1m');
+});
 test('allowlist persists and a stale revision is rejected',async({page})=>{
  await login(page);await page.goto('/#allowlist');
  await expect(page.locator('#allow-addresses')).toBeVisible();

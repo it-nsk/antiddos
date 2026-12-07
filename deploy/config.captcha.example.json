@@ -1,0 +1,36 @@
+{
+  "log_sources": {
+    "web": {
+      "path": "/var/log/nginx/example-captcha.log",
+      "format": "nginx_custom",
+      "log_format": "$remote_addr [$time_local] \"$request\" $status $body_bytes_sent \"$http_referer\" \"$http_user_agent\" $antiddos_response_origin"
+    }
+  },
+  "database_path": "/var/lib/antiddos/antiddos.sqlite",
+  "start_position": "end",
+  "block_mode": "hybrid",
+  "block_duration": "2m",
+  "soft_block": {
+    "cookie_ttl": "1m",
+    "sites": {
+      "main": {
+        "hosts": ["example.test"],
+        "log_sources": ["web"]
+      }
+    }
+  },
+  "engine": {
+    "ignore_ips": ["127.0.0.2"],
+    "rules": [
+      {
+        "id": "captcha",
+        "action": "soft_block",
+        "log_source": "web",
+        "path_regex": "^/trigger$",
+        "window": "10s",
+        "threshold": 2,
+        "group_by": "ip"
+      }
+    ]
+  }
+}
