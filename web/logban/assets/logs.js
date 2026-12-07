@@ -6,6 +6,7 @@ function initLogs({sources: demoSources, frames}, records, detectionsRange) {
   function explorer() {
     const get = key => document.getElementById('log-' + key);
     const range = detectionsRange;
+    const pager = createTablePager(get, render);
     let graph, traffic;
     function loadSources() {
       const select = get('source');
@@ -70,20 +71,30 @@ function initLogs({sources: demoSources, frames}, records, detectionsRange) {
       traffic.draw();
       if (!source || document.getElementById('logs').hidden) return;
       const [start, finish] = range.current();
-      const rows = recentRecords(source, start, finish, Number(get('page-size').value));
-      const headers = ['Время (' + range.timeZone() + ')', 'IP-адрес', 'Сообщение'];
-      if (liveTick === true && (get('list').querySelector('[aria-expanded="true"]') || get('list').contains(document.activeElement))) return;
-      if (liveTick !== true) get('head').replaceChildren(...headers.map(text => element('th', 'text-nowrap', text)));
+      const rows = recentRecords(source, start, finish, Number.MAX_SAFE_INTEGER);
+      const headers = ['Время', 'IP-адрес', 'Сообщение'];
       const list = get('list');
+      const expanded = new Set([...list.querySelectorAll('[aria-expanded="true"][aria-controls]')].map(button => button.getAttribute('aria-controls')));
+      const focusedDetail = list.contains(document.activeElement) ? document.activeElement.getAttribute('aria-controls') : null;
+      const classes = ['log-time-col', 'log-ip-col', ''];
+      const cells = headers.map((text, index) => {
+        const cell = element('th', classes[index] + (index === 1 ? ' text-nowrap' : ''), text);
+        if (index === 0) cell.append(element('span', 'log-time-zone', range.timeZone()));
+        return cell;
+      });
+      get('head').replaceChildren(...cells);
       list.replaceChildren();
-      for (const record of rows) {
+      for (const record of pager.rows(rows)) {
         const row = list.insertRow();
         row.insertCell().textContent = range.format(record.time).slice(11, 19);
         const address = row.insertCell();
         address.className = 'text-nowrap';
         address.textContent = record.ip;
         appendLogMessage(row, record);
+        const detailId = 'log-detail-' + record.id + '-' + record.time;
+        if (expanded.has(detailId)) list.querySelector(`[aria-controls="${CSS.escape(detailId)}"]`)?.click();
       }
+      if (focusedDetail) list.querySelector(`[aria-controls="${CSS.escape(focusedDetail)}"]`)?.focus({preventScroll: true});
       if (!rows.length) {
         const cell = list.insertRow().insertCell();
         cell.colSpan = headers.length;
@@ -94,6 +105,7 @@ function initLogs({sources: demoSources, frames}, records, detectionsRange) {
     document.addEventListener('logban-detections-range', event => {
       render(event.detail.liveTick);
     });
+    document.addEventListener('logban-timezone', () => render());
     get('source').addEventListener('change', render);
     window.addEventListener('hashchange', () => {
       if (get('chart').getClientRects().length) loadSources();

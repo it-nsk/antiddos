@@ -2,7 +2,8 @@
   table-layout: fixed;
   min-width: 26rem;
 }
-.log-time-col { width: 8rem; }
+.log-time-col { width: 8rem; white-space: normal; }
+.log-time-zone { display: block; margin-top: .15rem; color: var(--bs-secondary-color); font-size: .75em; line-height: 1.15; overflow-wrap: anywhere; }
 .log-ip-col { width: 10.5rem; }
 .log-disclosure {
   display: flex;

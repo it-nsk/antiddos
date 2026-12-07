@@ -114,6 +114,10 @@
           </div></div>
           <div class="card">
             <div class="card-header"><h2 class="h5 mb-0">Журнал срабатываний</h2></div>
+            <div class="card-body row g-3">
+              <div class="col-lg-6"><label class="form-label" for="hit-search">Поиск по IP</label><input type="search" class="form-control" id="hit-search" aria-controls="hit-table"></div>
+              <div class="col-lg-6"><label class="form-label" for="hit-rule">Правило</label><select class="form-select" id="hit-rule" aria-controls="hit-table"><option value="">Все правила</option></select></div>
+            </div>
             <div class="table-responsive"><table id="hit-table" class="table table-hover align-middle mb-0">
               <thead><tr><th>Начало (UTC)</th><th>Правило</th><th>Срабатывания</th><th>Уникальные IP</th><th>Всего обращений</th><th>Заблокировано IP</th><th>Среднее время до блокировки</th></tr></thead><tbody id="hit-list"></tbody>
             </table></div>
@@ -175,6 +179,12 @@
               <select id="log-page-size" class="form-select form-select-sm w-auto" aria-controls="log-table">
                 <option>2</option><option selected>10</option><option>25</option><option>50</option>
               </select>
+              <span class="small text-body-secondary ms-auto" id="log-range" role="status"></span>
+              <ul class="pagination pagination-sm mb-0">
+                <li class="page-item"><button class="page-link" id="log-prev" type="button" aria-label="Предыдущая страница">‹</button></li>
+                <li class="page-item active"><span class="page-link" id="log-page" aria-current="page"></span></li>
+                <li class="page-item"><button class="page-link" id="log-next" type="button" aria-label="Следующая страница">›</button></li>
+              </ul>
             </div>
           </div>
           </div>

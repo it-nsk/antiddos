@@ -23,7 +23,9 @@ async function loadPanel() {
       let cursor = data.next_before;
       // A historical range can contain hundreds of thousands of detections.
       // Do not turn every refresh into hundreds of serial socket requests.
-      const journalPages = end - start > 24 * 60 * 60 * 1000 ? 0 : 4;
+      // Keep loading journal pages for every selected interval.  A following
+      // range (including a week) must continue receiving new records.
+      const journalPages = 4;
       for(let page=0;cursor && page<journalPages;page++) {
         const next = await requestAPI('dashboard?'+query+'&before='+cursor);
         if(seq !== sequence) return;
@@ -72,7 +74,6 @@ async function loadPanel() {
     if(document.hidden || controllerBusy) return;
     if (!range.following()) return;
     const [start, end] = range.current();
-    if(end - start > 24 * 60 * 60 * 1000) return;
     controllerBusy=true;
     try {
       if (range.advance(0,Date.now())) await refresh();

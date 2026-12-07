@@ -19,13 +19,14 @@ command -v jq >/dev/null || fail 'jq is required'
 
 # Use the real enabled firewall rule instead of changing block_mode or rules.
 rule=$(jq -r '
-  [.engine.rules[]
+  [. as $config | .engine.rules[]
    | select(.enabled != false)
    | select(.group_by == "ip")
    | select(.action == "iptables" or .action == "nftables")
+   | select(($config.log_sources[.log_source].format // "") == "nginx_combined" or ($config.log_sources[.log_source].format // "") == "nginx_custom")
    | @base64] | first // empty
 ' "$config_file")
-[[ -n $rule ]] || fail 'no enabled iptables/nftables rule with group_by=ip'
+[[ -n $rule ]] || fail 'no enabled iptables/nftables rule with group_by=ip using an Nginx access log'
 decode_rule() { printf '%s' "$rule" | base64 -d; }
 source_id=$(decode_rule | jq -r '.log_source')
 threshold=$(decode_rule | jq -r '.threshold')

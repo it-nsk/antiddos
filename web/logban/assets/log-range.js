@@ -114,10 +114,18 @@ function createTimeRange(prefix, snapshot, duration, onChange) {
     button.className = 'dropdown-item small rounded px-2';
     button.textContent = 'За ' + label;
     button.onclick = () => {
+      // Presets are complete ranges: apply them immediately.  The form submit
+      // remains reserved for manually edited dates.
+      snapshot = Date.now();
       draftFollowing = true;
-      from.value = iso(snapshot - minutes * 60000);
-      to.value = iso(snapshot);
-      syncCalendar();
+      applied = [snapshot - minutes * 60000, snapshot];
+      zoomBase = null;
+      following = true;
+      persist();
+      caption();
+      bootstrap.Dropdown.getInstance(toggle)?.hide();
+      toggle.focus();
+      onChange();
     };
     get('presets').append(button);
   }
