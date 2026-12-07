@@ -1,0 +1,39 @@
+{
+  "database_path": "/var/lib/antiddos/antiddos.sqlite",
+  "start_position": "end",
+  "block_mode": "dry_run",
+  "log_sources": {
+    "docker-nginx-access": {
+      "path": "/logs/nginx/access.log",
+      "format": "nginx_combined"
+    },
+    "docker-nginx-error": {
+      "path": "/logs/nginx/error.log",
+      "format": "nginx_error"
+    }
+  },
+  "engine": {
+    "rules": [
+      {
+        "id": "docker-nginx-access-burst",
+        "log_source": "docker-nginx-access",
+        "type": "rate",
+        "action": "dry_run",
+        "path_regex": "^/$",
+        "window": "5s",
+        "threshold": 10,
+        "group_by": "ip"
+      },
+      {
+        "id": "docker-nginx-error-probe",
+        "log_source": "docker-nginx-error",
+        "type": "rate",
+        "action": "dry_run",
+        "path_regex": "^/nginx/error$",
+        "window": "60s",
+        "threshold": 1,
+        "group_by": "ip"
+      }
+    ]
+  }
+}

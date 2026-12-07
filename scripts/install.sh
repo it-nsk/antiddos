@@ -44,6 +44,7 @@ use_local_build=0
 legacy_systemd=0
 web_admin_created=0
 web_admin_missing=0
+web_origin=""
 registration_preview_only=0
 registration_requested=1
 registration_preview_status="not collected"
@@ -84,8 +85,110 @@ EOF
 }
 
 fail() {
-    echo "ERROR: $*" >&2
+    if terminal_has_color 2; then
+        printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2
+    else
+        printf 'ERROR: %s\n' "$*" >&2
+    fi
     exit 1
+}
+
+terminal_has_color() {
+    [[ -t "$1" && "${TERM:-dumb}" != dumb && -z "${NO_COLOR:-}" ]]
+}
+
+summary_row() {
+    local label="$1" color="$2" item="$3" detail="$4"
+    if terminal_has_color 1; then
+        printf '  \033[%sm%-6s\033[0m  %-13s %s\n' "$color" "$label" "$item" "$detail"
+    else
+        printf '  %-6s  %-13s %s\n' "$label" "$item" "$detail"
+    fi
+}
+
+print_install_summary() {
+    local help port
+    printf '\n%s\n%s\n' 'LogBan installation summary' '────────────────────────────────────────────────────────'
+    if ((start_service)); then
+        summary_row OK '1;32' 'Daemon' "Running (${service_name})"
+    else
+        summary_row WAIT '1;33' 'Daemon' 'Start deferred (--no-start)'
+    fi
+    if ((!install_web)); then
+        summary_row SKIP '1;33' 'Web panel' 'Not installed'
+    elif ((!start_service)); then
+        summary_row WAIT '1;33' 'Web panel' 'Start deferred (--no-start)'
+    elif [[ -n "$web_origin" ]]; then
+        summary_row OK '1;32' 'Web panel' "$web_origin"
+    else
+        summary_row WARN '1;33' 'Web panel' 'Running. Check the URL with: sudo journalctl -u antiddos-web'
+    fi
+    if ((install_soft_block)); then
+        if ((start_service)); then
+            summary_row OK '1;32' 'CAPTCHA' "Running (${challenge_service_name})"
+        else
+            summary_row WAIT '1;33' 'CAPTCHA' 'Start deferred (--no-start)'
+        fi
+    fi
+    if ((registration_file_saved)); then
+        summary_row LOCAL '1;33' 'Registration' 'Saved locally. No registration request sent.'
+    elif [[ -f "$registration_profile_path" && ! -L "$registration_profile_path" ]]; then
+        summary_row LOCAL '1;33' 'Registration' 'Existing local profile kept. No registration request sent.'
+    else
+        summary_row SKIP '1;33' 'Registration' "$registration_preview_status"
+    fi
+    printf '\n  Configuration:   %s\n' "$config_path"
+
+    help="$("$binary_path" --help 2>/dev/null || true)"
+    if [[ "$help" != *install-summary* ]]; then
+        summary_row WARN '1;33' 'Configuration' 'This release does not provide a summary of sources and rules.'
+    elif ! "$binary_path" install-summary --config "$config_path" --log-file "$configured_log"; then
+        summary_row WARN '1;33' 'Configuration' 'Could not summarize the configuration. See the error above.'
+    fi
+
+    printf '\n  Next steps\n'
+    if ((!start_service)); then
+        printf '    Review %s and rerun the installer without --no-start.\n' "$config_path"
+    elif ((web_admin_missing)); then
+        printf '    Create a panel administrator: sudo -u %s %s user add --role admin admin\n' "$web_user" "$binary_path"
+    elif ((web_admin_created)); then
+        echo '    Sign in to the panel as admin.'
+    fi
+    if ((start_service && install_web)) && [[ "$web_origin" =~ ^http://127\.0\.0\.1:([0-9]+)$ ]]; then
+        port="${BASH_REMATCH[1]}"
+        printf '    For remote access: ssh -N -L %s:127.0.0.1:%s <ssh-user>@<server-address>\n' "$port" "$port"
+    fi
+    if ((start_service && install_web)); then
+        echo '    In Rules and filters, review the log sources and rules, then save any changes.'
+    fi
+    printf '    Check the service: sudo systemctl status %s\n' "$service_name"
+    if ((start_service && install_soft_block)); then
+        printf '    CAPTCHA keys: %s (preserved on upgrades).\n' "$challenge_keys_path"
+        if ((captcha_prepared)); then
+            echo '    Review captcha-homepage in Rules and select soft_block when ready.'
+        else
+            printf '    Add the Nginx worker account to %s, then restart Nginx before enabling generated includes.\n' "$challenge_group"
+        fi
+    fi
+
+    if systemctl is-active --quiet docker.service 2>/dev/null; then
+        cat <<'EOF'
+
+  Docker log paths (Compose example)
+    Nginx container: /var/log/nginx/{access.log,error.log}
+    Linux host:      /srv/logban/nginx-logs/{access.log,error.log}
+    LogBan container: /logs/nginx/{access.log,error.log} (read-only)
+
+    LogBan on the host reads /etc/antiddos/config.json. On first install,
+    discovery runs nginx -T on the host. For a container access log, pass
+    --log-file /srv/logban/nginx-logs/access.log. For both logs, use --no-start,
+    set log_sources to the host paths, then rerun without --no-start.
+
+    LogBan in Docker starts directly from Compose. Compose mounts
+    examples/docker-nginx-host/logban.container.json at /etc/antiddos/config.json.
+    Set log_sources to the paths under /logs/nginx in that config.
+EOF
+    fi
 }
 
 package_for_command() {
@@ -235,6 +338,7 @@ except (OSError, ValueError, TypeError, AttributeError):
 wait_for_service() {
     local unit="$1" since="$2" marker="$3"
     local status pid="" first_ready_pid="" entry messages
+    local origin_pattern='msg="web interface started"[^[:cntrl:]]* origin=(https?://[^[:space:][:cntrl:]]+)'
     local attempt
     for ((attempt=0; attempt<30; attempt++)); do
         status="$(systemctl show "$unit" -p MainPID -p ActiveState -p SubState)" ||
@@ -262,7 +366,12 @@ wait_for_service() {
                 fi
             fi
             if [[ "$messages" == *"msg=\"$marker\""* ]]; then
-                [[ "$first_ready_pid" != "$pid" ]] || return 0
+                if [[ "$first_ready_pid" == "$pid" ]]; then
+                    if [[ "$unit" == antiddos-web.service && "$messages" =~ $origin_pattern ]]; then
+                        web_origin="${BASH_REMATCH[1]}"
+                    fi
+                    return 0
+                fi
                 first_ready_pid="$pid"
             fi
         elif [[ -n "$first_ready_pid" ]]; then
@@ -1148,9 +1257,7 @@ fi
 if ((start_service == 0)); then
     echo "[6/7] Service start skipped (--no-start)"
     echo "[7/7] Installation complete"
-    echo "Edit ${config_path}, then run: sudo systemctl enable --now ${service_name}"
-    echo
-    print_registration_preview
+    print_install_summary
     exit 0
 fi
 
@@ -1200,8 +1307,6 @@ if ((install_web)); then
             runuser -u "$web_user" -- "$binary_path" user add --role admin admin || fail "could not create web administrator"
             web_admin_created=1
         else
-            echo "No web administrator exists. Create one with:"
-            echo "  sudo -u ${web_user} ${binary_path} user add --role admin admin"
             web_admin_missing=1
         fi
     else
@@ -1211,43 +1316,9 @@ if ((install_web)); then
     web_startup_since="$(date '+%Y-%m-%d %H:%M:%S')"
     systemctl restart antiddos-web.service || service_start_failed antiddos-web.service "systemd could not start the web interface"
     wait_for_service antiddos-web.service "$web_startup_since" "web interface started"
-    echo
-    echo "Web interface"
-    echo "  URL:   http://127.0.0.1:8080"
-    echo "  Users: ${web_users_db}"
-    if ((web_admin_created)); then
-        echo "  Login: admin (the password you just set)"
-    elif ((web_admin_missing)); then
-        echo "  Create the first admin before signing in (command shown above)."
-    else
-        echo "  Use an existing account; list users with:"
-        echo "    sudo -u ${web_user} ${binary_path} user list"
-    fi
-    echo "  On this server: open the URL above in a browser."
-    echo "  From another computer, open an SSH tunnel in a separate terminal:"
-    echo "    ssh -N -L 8080:127.0.0.1:8080 <ssh-user>@<server-address>"
-    echo "  Keep it open, then visit http://127.0.0.1:8080 on your computer."
-    echo "  In Rules and filters, review the log sources or add any missing paths."
-    echo "  Save rules in the UI and wait for confirmation that they were applied."
 fi
 
 wait_for_service "$service_name" "$startup_since" "service started"
 echo
 echo "[7/7] Installation verified"
-echo "AntiDDoS"
-echo "  Service:  sudo systemctl status ${service_name}"
-echo "  Monitor:  sudo -u ${monitor_user} ${binary_path} monitor"
-echo "  Config:   ${config_path}"
-echo "  Database: ${state_dir}/antiddos.sqlite"
-echo "  Restart:  sudo systemctl restart ${service_name}"
-if ((install_soft_block)); then
-    echo "  Challenge: sudo systemctl status ${challenge_service_name}"
-    echo "  Keys:      ${challenge_keys_path} (preserved on upgrades)"
-    if ((captcha_prepared)); then
-        echo "  CAPTCHA:   review captcha-homepage in Rules and select soft_block when ready"
-    else
-        echo "  Nginx:     add its worker account to ${challenge_group}, then restart Nginx before enabling generated includes"
-    fi
-fi
-echo
-print_registration_preview
+print_install_summary
