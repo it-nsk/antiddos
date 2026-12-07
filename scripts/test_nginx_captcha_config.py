@@ -55,6 +55,11 @@ http {{
         assert sum("proxy-location.conf" in insertion for _, insertion in planned[str(nginx_config)]) == 1
         assert not any("antiddos_quickstart_web" in insertion
                        for _, insertion in planned[str(nginx_config)])
+        # No explicit --location means all eligible application locations are
+        # connected; arbitrary detection regexes are intentionally ignored.
+        automatic = discovery.plan_existing_site({str(nginx_config): multi}, "example.test",
+                                                  snippets, "quickstart", "web", log_path)
+        assert sum("proxy-location.conf" in insertion for _, insertion in automatic[str(nginx_config)]) == 1
         try:
             discovery.plan_existing_site({str(nginx_config): multi}, "example.test",
                                          snippets, "quickstart", "web", log_path,

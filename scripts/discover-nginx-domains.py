@@ -376,8 +376,9 @@ def plan_existing_site(contents, hostname, snippets, site_id, source_id, log_pat
         raise ValueError("invalid site or source ID")
     if not str(log_path).startswith("/") or any(c in str(log_path) for c in '\n\r"\\'):
         raise ValueError("unsafe CAPTCHA log path")
-    if not protected_paths:
-        raise ValueError("select a CAPTCHA rule path or pass --location")
+    # An omitted protected_paths means all eligible application locations.
+    # Detection path_regex is evaluated by the daemon and does not constrain
+    # where auth_request can safely be attached.
     matches = connection_https_servers(contents, hostname, https_port)
     if len(matches) != 1:
         port_note = f" on port {https_port}" if https_port is not None else ""
@@ -690,12 +691,10 @@ def connect_existing(files, command, args):
                 break
     if not re.fullmatch(r"/[A-Za-z0-9_./-]+", str(snippets)):
         raise ValueError("expected an absolute snippet directory without spaces")
-    rules = [rule for rule in document.get("engine", {}).get("rules", [])
-             if rule.get("enabled", True) and rule.get("action") == "soft_block"
-             and rule.get("log_source") == sources[0]]
-    protected_paths = args.protected_paths or [rule.get("path_regex") for rule in rules if rule.get("path_regex")]
-    if not protected_paths:
-        raise ValueError("no enabled soft_block rule has a simple path for this source; pass an explicit --location")
+    # Without an explicit --location, protect every eligible application
+    # location in the matched HTTPS server. Rule path_regex remains the
+    # detection scope; it must not prevent checker setup for arbitrary regexes.
+    protected_paths = args.protected_paths
     edits = plan_existing_site(files, hosts[0], snippets, site_id, sources[0],
                                document["log_sources"][sources[0]]["path"], args.https_port,
                                protected_paths)
