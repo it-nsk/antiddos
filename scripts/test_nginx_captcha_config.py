@@ -148,7 +148,7 @@ http {{
         assert not any(repeat.values()), repeat
         print("PASS repeat connection leaves application config unchanged")
         for directive in ("uwsgi_pass 127.0.0.1:18444", "scgi_pass 127.0.0.1:18444",
-                          "set $memcached_key $uri; memcached_pass 127.0.0.1:18444", f"root {root}"):
+                          "set $memcached_key $uri; memcached_pass 127.0.0.1:18444"):
             candidate = config.replace("proxy_pass http://127.0.0.1:18444", directive)
             plan = discovery.plan_existing_site({str(nginx_config): candidate}, "example.test",
                                                 snippets, "quickstart", "web", root / "business.log",
@@ -159,7 +159,16 @@ http {{
             checked = subprocess.run(["nginx", "-t", "-e", "stderr", "-p", directory + "/", "-c",
                                       str(nginx_config)], capture_output=True, text=True)
             assert checked.returncode == 0, (directive, checked.stderr)
-        print("PASS real nginx -t for uWSGI, SCGI, memcached and static configurations")
+        static_candidate = config.replace("proxy_pass http://127.0.0.1:18444", f"root {root}")
+        try:
+            discovery.plan_existing_site({str(nginx_config): static_candidate}, "example.test",
+                                         snippets, "quickstart", "web", root / "business.log",
+                                         protected_paths=["^/$"])
+        except ValueError as error:
+            assert "no exact Nginx application location" in str(error)
+        else:
+            raise AssertionError("static-only site unexpectedly received CAPTCHA checker")
+        print("PASS real nginx -t for uWSGI, SCGI and memcached; static root stays unprotected")
         for unsupported in (
             config.replace("server_name example.test", "server_name example.test *.example.test"),
             config.replace("proxy_pass", "auth_request /existing; proxy_pass"),

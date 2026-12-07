@@ -479,17 +479,16 @@ def plan_existing_site(contents, hostname, snippets, site_id, source_id, log_pat
                        for item in location.children):
                 raise ValueError(f"unselected location {location.words[-1]} still has CAPTCHA directives; remove them before applying the narrow plan")
             continue
-        if location.words[1:] == ["/"] and "/" in exact_locations:
-            continue
         upstream = [d.words[0] for d in location.children if d.words[0] in
                     {"proxy_pass", "fastcgi_pass", "uwsgi_pass", "scgi_pass", "memcached_pass"}]
-        inherited_root = any(item.words[0] == "root" for item in server.children)
-        if not upstream and not inherited_root and not any(d.words[0] in {"root", "alias", "try_files"} for d in location.children):
+        # CAPTCHA auth belongs only on locations that actually dispatch to an
+        # application backend. Static roots, aliases and front-controller
+        # try_files locations stay outside the protected set.
+        if not upstream:
             continue
         if len(upstream) > 1:
             raise ValueError("location has ambiguous upstreams")
-        kind = {"proxy_pass": "proxy", "fastcgi_pass": "fastcgi"}.get(
-            upstream[0] if upstream else "", "http")
+        kind = {"proxy_pass": "proxy", "fastcgi_pass": "fastcgi"}.get(upstream[0], "http")
         location_include = str(snippets / f"{kind}-location.conf")
         for item in location.children:
             if item.words[0] in {"uwsgi_intercept_errors", "scgi_intercept_errors"} and item.words[1:] == ["on"]:
