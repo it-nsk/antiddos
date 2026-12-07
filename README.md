@@ -130,6 +130,78 @@ sudo journalctl -u antiddos.service -n 50 --no-pager
 Автопоиск доступен в релизах с поддержкой обнаружения и в рабочей копии после
 сборки через `sudo bash scripts/install.sh --local --web`.
 
+### LogBan на хосте, Nginx в Docker
+
+В [примере Docker Compose](examples/docker-nginx-host/compose.yaml) Nginx
+записывает журналы в файлы. LogBan запускается на Linux-хосте через systemd.
+
+| Журнал | В контейнере Nginx | На хосте Linux |
+|---|---|---|
+| Access | `/var/log/nginx/access.log` | `/srv/logban/nginx-logs/access.log` |
+| Error | `/var/log/nginx/error.log` | `/srv/logban/nginx-logs/error.log` |
+
+На тестовом хосте с Docker Compose, из корня репозитория:
+
+```shell
+sudo install -d -m 0755 /srv/logban/nginx-logs
+sudo docker compose -f examples/docker-nginx-host/compose.yaml up -d
+curl -fsS --retry 5 --retry-all-errors --retry-delay 1 --max-time 3 http://127.0.0.1:18080/
+```
+
+На минимальной CentOS Stream 10 стандартной конфигурации Docker может
+понадобиться пакет `iptables-nft`.
+
+При первой установке автообнаружение использует `nginx -T` на хосте. Если
+доступных журналов нет, установщик завершится с подсказкой. Для одного
+access-журнала формата combined передайте `--log-file /srv/logban/nginx-logs/access.log`.
+Для двух журналов укажите пути хоста в `log_sources` файла `/etc/antiddos/config.json`.
+
+Для двух журналов на чистом тестовом хосте установите файлы и учётную запись
+службы, затем подключите [пример конфигурации](examples/docker-nginx-host/logban.config.json).
+На уже настроенном хосте добавьте источники и правила к действующему конфигу.
+
+```shell
+sudo bash scripts/install.sh --web --no-start
+sudo install -o root -g antiddos -m 0640 examples/docker-nginx-host/logban.config.json /etc/antiddos/config.json
+sudo setfacl -m u:antiddos:rx,d:u:antiddos:r-- /srv/logban/nginx-logs
+sudo setfacl -m u:antiddos:r-- /srv/logban/nginx-logs/{access,error}.log
+sudo bash scripts/install.sh --web
+```
+
+Для `setfacl` нужен пакет `acl`. При именованных источниках в
+`/etc/default/antiddos` не должно быть активного `ANTIDDOS_LOG_FILE`.
+Установщик добавляет справку о путях Docker в итог, если на хосте активна служба `docker.service`.
+В примере включён режим `dry_run`. Для проверки отправьте 10 запросов к `/`
+за 5 секунд и запрос к отсутствующему файлу. В `journalctl -u antiddos.service`
+появятся срабатывания правил `docker-nginx-access-burst` и `docker-nginx-error-probe`.
+
+### LogBan и Nginx в Docker
+
+Профиль `container-logban` запускает LogBan в режиме `dry_run` на Linux amd64.
+Nginx пишет в тот же каталог хоста, который LogBan подключает только для чтения.
+При подключении существующих журналов дайте пользователю контейнера (UID `10001`)
+право читать файлы и проходить по пути к ним. Новые файлы после ротации должны
+сохранять доступ на чтение для этого пользователя.
+
+| Журнал | В Nginx | На хосте | В LogBan |
+|---|---|---|---|
+| Access | `/var/log/nginx/access.log` | `/srv/logban/nginx-logs/access.log` | `/logs/nginx/access.log` |
+| Error | `/var/log/nginx/error.log` | `/srv/logban/nginx-logs/error.log` | `/logs/nginx/error.log` |
+
+Compose запускает `antiddos run` напрямую. Пути внутри контейнера задаются
+в `log_sources` файла [logban.container.json](examples/docker-nginx-host/logban.container.json),
+который подключается как `/etc/antiddos/config.json`. База
+`/var/lib/antiddos/antiddos.sqlite` хранится в отдельном томе `logban-data`.
+
+```shell
+sudo install -d -m 0755 /srv/logban/nginx-logs
+cd examples/docker-nginx-host
+sudo docker compose --profile container-logban up -d --build --wait
+```
+
+Для проверки отправьте 10 запросов к `/` за 5 секунд и запрос к отсутствующему
+файлу. `sudo docker compose logs logban` покажет срабатывания по обоим журналам.
+
 <a id="nginx-custom-log-format"></a>
 ### Как найти `log_format` для Nginx custom access
 

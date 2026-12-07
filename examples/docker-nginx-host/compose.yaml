@@ -1,0 +1,36 @@
+services:
+  nginx:
+    image: nginx:stable-alpine
+    ports:
+      - "127.0.0.1:18080:80"
+    volumes:
+      - ./default.conf:/etc/nginx/conf.d/default.conf:ro,Z
+      - /srv/logban/nginx-logs:/var/log/nginx:z
+      - /etc/localtime:/etc/localtime:ro
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /var/log/nginx/access.log && test -f /var/log/nginx/error.log"]
+      interval: 2s
+      timeout: 1s
+      retries: 10
+
+  logban:
+    profiles: ["container-logban"]
+    platform: linux/amd64
+    build:
+      context: .
+      dockerfile: Dockerfile.logban
+    depends_on:
+      nginx:
+        condition: service_healthy
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - /srv/logban/nginx-logs:/logs/nginx:ro,z
+      - ./logban.container.json:/etc/antiddos/config.json:ro,Z
+      - /etc/localtime:/etc/localtime:ro
+      - logban-data:/var/lib/antiddos
+
+volumes:
+  logban-data:
