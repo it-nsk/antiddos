@@ -360,14 +360,14 @@ function initRules(samples, sourceList) {
       '# 4. В HTTPS-блоке server с listen 443 ssl; и server_name ' + (site?.hosts?.find(host => !host.startsWith('*.')) || 'вашего домена') + ' вставьте только:\n' +
       '# include ' + snippet + '/server-context.conf;\n' +
       '# Этот include вставляется между фигурными скобками server { ... }. В HTTP-блок listen 80; его не вставляйте.\n\n' +
-      '# 5. В каждом location, где есть proxy_pass, вставьте перед proxy_pass:\n' +
+      '# 5. Выберите только нужный динамический location (например, обработчик страницы/приложения). Не добавляйте CAPTCHA в location для статики, health-check, служебных URL и маршрутов, которые должны оставаться публичными.\n' +
+      '# Если выбранный маршрут использует proxy_pass, вставьте перед proxy_pass:\n' +
       '# include ' + snippet + '/proxy-location.conf;\n' +
-      '# В этот же location добавьте:\n' +
-      '# access_log "' + path + '" antiddos_' + id + '_' + logSource + ' if=$antiddos_' + variableID + '_host;\n' +
+      '# В этот же location добавьте CAPTCHA access_log из README.txt; если обычный access_log наследуется от server/http, повторите его здесь.\n' +
       '# proxy-location.conf не вставляйте в location с fastcgi_pass.\n\n' +
-      '# 6. В каждом location, где есть fastcgi_pass, вставьте перед fastcgi_pass:\n' +
+      '# Если выбранный маршрут использует fastcgi_pass, используйте вместо proxy include:\n' +
       '# include ' + snippet + '/fastcgi-location.conf;\n' +
-      '# В этот же location добавьте ту же строку access_log из шага 5.\n' +
+      '# В этот же location добавьте CAPTCHA access_log из README.txt; если обычный access_log наследуется от server/http, повторите его здесь.\n' +
       '# fastcgi-location.conf не вставляйте в location с proxy_pass.\n' +
       '# Если в выбранном location уже есть auth_request, error_page, satisfy или add_header, остановитесь и проверьте совместимость.\n' +
       '# Сохранение в nano: Ctrl+O, Enter; выход: Ctrl+X.\n\n' +
@@ -421,6 +421,7 @@ function initRules(samples, sourceList) {
       const command = document.createElement('pre');
       command.style.whiteSpace = 'pre-wrap';
       command.style.overflowWrap = 'anywhere';
+      const rule = configState.config.engine?.rules?.find(item => item.action === 'soft_block' && item.log_source === logSource);
       command.textContent = 'sudo python3 /usr/local/libexec/antiddos/nginx-setup.py --connect-site ' + id + ' --snippets ' + snippet + ' --apply && sudo nginx -t && sudo systemctl restart nginx antiddos antiddos-challenge';
       const copy = document.createElement('button');
       copy.type = 'button';

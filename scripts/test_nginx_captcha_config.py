@@ -27,13 +27,13 @@ def main(binary):
 pid {root / 'nginx.pid'};
 events {{}}
 http {{
-    access_log {root / 'business.log'};
+    access_log {root / 'business.log'} combined;
     server {{
         listen 127.0.0.1:18443 ssl;
         server_name example.test;
         ssl_certificate {certificate};
         ssl_certificate_key {private_key};
-        location / {{
+        location = / {{
             proxy_pass http://127.0.0.1:18444;
         }}
     }}
@@ -47,28 +47,84 @@ http {{
         assert len(discovery.active_https_servers({str(nginx_config): duplicate}, "example.test")) == 2
         selected = discovery.captcha_locations(report)
         multi = config.replace("server_name example.test;", "server_name example.test *.example.test;")
-        multi = multi.replace("        location /", "        location ~ \\.php$ { fastcgi_pass 127.0.0.1:18445; }\n        location /")
+        multi = multi.replace("        location /", "        location = / { proxy_pass http://127.0.0.1:18444; }\n        location = /assets/app.js { root /srv/www; }\n        location ~ \\.php$ { fastcgi_pass 127.0.0.1:18445; }\n        location /")
         planned = discovery.plan_existing_site({str(nginx_config): multi}, "example.test",
-                                               snippets, "quickstart", "nginx_captcha", log_path)
+                                               snippets, "quickstart", "web", log_path,
+                                               protected_paths=["^/$"])
+        assert sum(len(items) for items in planned.values()) == 4
+        assert sum("proxy-location.conf" in insertion for _, insertion in planned[str(nginx_config)]) == 1
+        assert sum("antiddos_quickstart_web" in insertion for _, insertion in planned[str(nginx_config)]) == 1
+        try:
+            discovery.plan_existing_site({str(nginx_config): multi}, "example.test",
+                                         snippets, "quickstart", "web", log_path,
+                                         protected_paths=["^/api/"])
+        except ValueError as error:
+            assert "prefix regex" in str(error)
+        else:
+            raise AssertionError("a URL prefix without a matching Nginx location was accepted")
+        selective_config = multi.replace(
+            "        location / {",
+            "        location /assets/ { root /srv/www; }\n        location /login/ {\n            access_log " + str(root / "business.log") + " combined;\n            proxy_pass http://127.0.0.1:18444;\n        }\n        location / {",
+        )
+        selective = discovery.plan_existing_site({str(nginx_config): selective_config}, "example.test",
+                                                  snippets, "quickstart", "web", log_path,
+                                                  protected_paths=["^/$"])
+        assert sum(len(items) for items in selective.values()) == 4, selective
+        vhost_edits = selective[str(nginx_config)]
+        assert all("/assets/" not in insertion for _, insertion in vhost_edits)
+        assert sum("proxy-location.conf" in insertion for _, insertion in vhost_edits) == 1
+        assert sum("antiddos_quickstart_web" in insertion for _, insertion in vhost_edits) == 1
+        prefix_config = multi.replace(
+            "        location = / {",
+            "        location /api/ { proxy_pass http://127.0.0.1:18444; }\n        location = / {",
+        )
+        prefix_plan = discovery.plan_existing_site({str(nginx_config): prefix_config}, "example.test",
+                                                    snippets, "quickstart", "web", log_path,
+                                                    protected_paths=["/api/"])
+        prefix_insertions = [insertion for _, insertion in prefix_plan[str(nginx_config)]]
+        assert sum("proxy-location.conf" in insertion for insertion in prefix_insertions) == 1
+        assert sum("antiddos_quickstart_web" in insertion for insertion in prefix_insertions) == 1
+        front_controller = config.replace(
+            "        location = / {\n            proxy_pass http://127.0.0.1:18444;\n        }",
+            "        location / { try_files $uri /index.php$is_args$args; }\n"
+            "        location ~ ^/index\\.php(/|$) { internal; fastcgi_pass 127.0.0.1:18445; }",
+        )
+        front_plan = discovery.plan_existing_site({str(nginx_config): front_controller}, "example.test",
+                                                   snippets, "quickstart", "web", log_path,
+                                                   protected_paths=["^/$"])
+        assert sum("fastcgi-location.conf" in insertion for _, insertion in front_plan[str(nginx_config)]) == 1
+        assert not any("http-location.conf" in insertion for _, insertion in front_plan[str(nginx_config)])
         for offset, insertion in sorted(planned[str(nginx_config)], reverse=True):
             multi = multi[:offset] + insertion + multi[offset:]
-        assert multi.count(f"access_log {root / 'business.log'};") == 3
-        edits = discovery.captcha_edits(*selected, snippets, log_path)
+        assert multi.count(f"access_log {root / 'business.log'} combined;") == 2
+        assert any('antiddos_quickstart_web if=$antiddos_quickstart_host' in insertion
+                   for _, insertion in planned[str(nginx_config)])
+        already_connected = multi
+        already_files = {str(nginx_config): already_connected,
+                         str(snippets / "http-shared.conf"): "map $sent_http_x_antiddos_response_origin $antiddos_response_origin { default application; }\n",
+                         str(snippets / "http-site.conf"): "log_format antiddos_quickstart_web '$remote_addr $antiddos_response_origin';\n",
+                         str(snippets / "server-context.conf"): "# Include inside each matching HTTPS server block for site quickstart.\n"}
+        repeat = discovery.plan_existing_site(already_files, "example.test",
+                                               snippets, "quickstart", "web", log_path,
+                                               protected_paths=["^/$"])
+        assert not any("proxy-location.conf" in insertion and insertion.endswith("\n")
+                       for insertions in repeat.values() for _, insertion in insertions)
+        edits = discovery.captcha_edits(*selected, snippets, log_path, "web")
         updated = config
         for offset, text in sorted(edits[str(nginx_config)], reverse=True):
             updated = updated[:offset] + text + updated[offset:]
-        assert updated.count(f"access_log {root / 'business.log'};") == 2
-        assert f"access_log {log_path} antiddos_quickstart_nginx_captcha if=$antiddos_quickstart_log;" in updated
+        assert updated.count(f"access_log {root / 'business.log'} combined;") == 2
+        assert f'access_log "{log_path}" antiddos_quickstart_web if=$antiddos_quickstart_log;' in updated
         nginx_config.write_text(updated)
         daemon = root / "daemon.json"
         daemon.write_text(json.dumps({
-            "log_sources": {"nginx_captcha": {"path": str(log_path), "format": "nginx_custom",
-                                              "log_format": discovery.CAPTCHA_FORMAT}},
+            "log_sources": {"web": {"path": str(log_path), "format": "nginx_custom",
+                                      "log_format": '$remote_addr [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $antiddos_response_origin'}},
             "block_mode": "dry_run",
             "soft_block": {"cookie_ttl": "30m", "sites": {
-                "quickstart": {"hosts": ["example.test"], "log_sources": ["nginx_captcha"]},
+                "quickstart": {"hosts": ["example.test"], "log_sources": ["web"]},
             }},
-            "engine": {"rules": [{"id": "test", "action": "dry_run", "log_source": "nginx_captcha",
+            "engine": {"rules": [{"id": "test", "action": "soft_block", "log_source": "web",
                                   "path_regex": "^/$", "window": "5s", "threshold": 2, "group_by": "ip"}]},
         }))
         subprocess.run([binary, "nginx-snippet", "--config", str(daemon), "--site", "quickstart",
@@ -79,14 +135,16 @@ http {{
         dump = subprocess.run(["nginx", "-T", "-e", "stderr", "-p", directory + "/", "-c",
                                str(nginx_config)], check=True, capture_output=True, text=True)
         repeat = discovery.plan_existing_site(discovery.config_files(dump.stdout), "example.test",
-                                               snippets, "quickstart", "nginx_captcha", log_path)
+                                               snippets, "quickstart", "web", log_path,
+                                               protected_paths=["^/$"])
         assert not any(repeat.values()), repeat
         print("PASS repeat connection leaves application config unchanged")
         for directive in ("uwsgi_pass 127.0.0.1:18444", "scgi_pass 127.0.0.1:18444",
                           "set $memcached_key $uri; memcached_pass 127.0.0.1:18444", f"root {root}"):
             candidate = config.replace("proxy_pass http://127.0.0.1:18444", directive)
             plan = discovery.plan_existing_site({str(nginx_config): candidate}, "example.test",
-                                                snippets, "quickstart", "nginx_captcha", log_path)
+                                                snippets, "quickstart", "web", root / "business.log",
+                                                protected_paths=["^/$"])
             for offset, insertion in sorted(plan[str(nginx_config)], reverse=True):
                 candidate = candidate[:offset] + insertion + candidate[offset:]
             nginx_config.write_text(candidate)
@@ -115,6 +173,7 @@ http {{
         (active / "site.conf").write_text(vhost)
         (inactive / "site.conf").write_text(vhost)
         nginx_config.write_text(config[:start] + f"include {active}/*.conf;\n}}\n")
+        (active / "site.conf").write_text(vhost)
         result = subprocess.run(
             [sys.executable, "-B", discovery.__file__, "-p", directory + "/", "-c",
              str(nginx_config), "--connect-site", "quickstart", "--logban-config",

@@ -80,10 +80,10 @@ func Render(site config.SiteConfig, sources []config.LogSourceConfig, outputDir 
 	fmt.Fprintf(&readme, "1. Include %s once in the Nginx http context.\n", nginxQuote(filepath.Join(outputDir, "http-shared.conf")))
 	fmt.Fprintf(&readme, "2. Include %s in the http context. It defines formats for this site's configured access logs.\n", nginxQuote(filepath.Join(outputDir, "http-site.conf")))
 	fmt.Fprintf(&readme, "3. In each matching HTTPS server block, between server { and }, include only %s. Do not put this in the HTTP listen 80 block.\n", nginxQuote(filepath.Join(outputDir, "server-context.conf")))
-	fmt.Fprintf(&readme, "4. In each application location containing proxy_pass, include %s before proxy_pass. Add the matching access_log line below in that same location.\n", nginxQuote(filepath.Join(outputDir, "proxy-location.conf")))
-	fmt.Fprintf(&readme, "5. In each application location containing fastcgi_pass, include %s before fastcgi_pass. Add the matching access_log line below in that same location. Do not include proxy-location.conf and fastcgi-location.conf in one location.\n", nginxQuote(filepath.Join(outputDir, "fastcgi-location.conf")))
+	fmt.Fprintf(&readme, "4. Select only application locations that should require CAPTCHA. Do not protect static assets, health checks, service routes, or public endpoints. In a selected proxy_pass location, include %s before proxy_pass.\n", nginxQuote(filepath.Join(outputDir, "proxy-location.conf")))
+	fmt.Fprintf(&readme, "5. In a selected fastcgi_pass application location, use %s instead of the proxy include.\n", nginxQuote(filepath.Join(outputDir, "fastcgi-location.conf")))
 	fmt.Fprintf(&readme, "6. Review existing auth_request, error_page, satisfy and add_header directives before including the generated files.\n\n")
-	fmt.Fprintf(&readme, "Access log directives to add to the corresponding protected application locations:\n")
+	fmt.Fprintf(&readme, "In every selected protected location, add a separate CAPTCHA access_log using the source path and format below, with the site's host condition. Preserve the normal business access_log. If it is inherited from server or http, repeat it inside the protected location because a location-level access_log stops inheritance. Do not add the CAPTCHA log at server level.\n")
 
 	for _, sourceID := range site.LogSources {
 		source, ok := byID[sourceID]
@@ -92,7 +92,7 @@ func Render(site config.SiteConfig, sources []config.LogSourceConfig, outputDir 
 		}
 		formatName := "antiddos_" + site.ID + "_" + source.ID
 		fmt.Fprintf(&httpSite, "log_format %s '%s';\n", formatName, nginxSingleQuote(source.LogFormat))
-		fmt.Fprintf(&readme, "access_log %s %s if=$antiddos_%s_host; # source %s\n", nginxQuote(source.Path), formatName, variableID(site.ID), source.ID)
+		fmt.Fprintf(&readme, "source %s: access_log %s %s if=$antiddos_%s_host;\n", source.ID, nginxQuote(source.Path), formatName, variableID(site.ID))
 	}
 
 	server := renderServer(site.ID)

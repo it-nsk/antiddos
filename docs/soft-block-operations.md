@@ -46,15 +46,16 @@ include /etc/nginx/snippets/antiddos-main/http-shared.conf;
 include /etc/nginx/snippets/antiddos-main/http-site.conf;
 ```
 
-В существующий HTTPS `server` для `example.test` и его `location` добавьте следующие директивы. При наличии собственных `access_log` в location сохраните их и добавьте туда выделенный лог. Для служебных locations используйте наследование от уровня server. При добавлении лога на новый уровень перенесите в него унаследованные бизнес-журналы, чтобы сохранить запись в них.
+В существующий HTTPS `server` для `example.test` добавьте server include. Включайте проверку только в выбранных динамических маршрутах приложения. Не подключайте её в locations статики, health-check, служебных URL и маршрутах, которые должны оставаться публичными. Существующий бизнес-журнал сохраните; CAPTCHA использует отдельный источник с `response_origin`, но пишет его только из защищённого location.
 
 ```nginx
 # Внутри существующего server с listen ... ssl и сертификатом
 include /etc/nginx/snippets/antiddos-main/server-context.conf;
-access_log /var/log/nginx/example-captcha.log antiddos_main_web;
 
-# Внутри существующего location с proxy_pass
+# Только внутри выбранного прикладного location с proxy_pass
 include /etc/nginx/snippets/antiddos-main/proxy-location.conf;
+access_log /var/log/nginx/example-access.log combined;
+access_log "/var/log/nginx/example-captcha.log" antiddos_main_web if=$antiddos_main_host;
 ```
 
 Сверьте конфликты `auth_request`, `satisfy`, `error_page 403`, наследуемые `add_header` и маршруты `/__antiddos`. У LogBan должен быть доступ на чтение выделенного лога и его каталога. У worker Nginx должен быть доступ к check socket через группу `antiddos-check`. Для подтверждённого worker user `www-data` команда добавления — `sudo usermod -aG antiddos-check www-data`. Для применения новых групп запланируйте перезапуск Nginx, при обычном изменении конфигурации достаточно reload.
