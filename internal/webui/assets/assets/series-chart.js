@@ -58,7 +58,27 @@ function createSeriesChart(get, lines, frames, range, quantity, {rateUnit = '', 
     return {row, value};
   });
   host.append(tip);
-  const stamp = time => range.format(time).slice(5, 16);
+  let pointBucket = minute;
+  let pointFirst = 0;
+  let pointFinish = 0;
+  const pointDate = time => {
+    const text = range.format(time);
+    const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}:\d{2})/.exec(text);
+    return match ? `${match[3]}.${match[2]} ${match[4]}` : text;
+  };
+  const pointDuration = duration => {
+    const totalSeconds = Math.max(0, Math.round(duration / 1000));
+    if (totalSeconds < 60) return totalSeconds + ' с';
+    const totalMinutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    if (totalMinutes < 60) return totalMinutes + ' мин' + (seconds ? ' ' + seconds + ' с' : '');
+    const totalHours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    const days = Math.floor(totalHours / 24);
+    const hours = totalHours % 24;
+    if (days) return days + ' д' + (hours ? ' ' + hours + ' ч' : '');
+    return totalHours + ' ч' + (minutes ? ' ' + minutes + ' мин' : '');
+  };
   function renderAxis(start, finish) {
     get('axis').replaceChildren(...[start, (start + finish) / 2, finish].map(t => {
       const span = document.createElement('span');
@@ -70,11 +90,13 @@ function createSeriesChart(get, lines, frames, range, quantity, {rateUnit = '', 
     const {idx, left, top} = plot.cursor;
     tip.hidden = idx == null || left < 0 || top < 0 || hidden.size === lines.length;
     if (tip.hidden) return;
-    heading.textContent = stamp(plot.data[0][idx]) + ' ' + range.timeZone();
+    const pointStart = Math.max(pointFirst + idx * pointBucket, range.current()[0]);
+    const pointEnd = Math.min(pointFinish, pointFirst + (idx + 1) * pointBucket);
+    heading.textContent = pointDate(pointStart) + ' ' + range.timeZone() + ' · шаг ' + pointDuration(pointEnd - pointStart);
     readings.forEach(({row, value}, i) => {
       row.hidden = hidden.has(lines[i]);
       const reading = plot.data[i + 1][idx];
-      value.textContent = perSecond ? rateFormat.format(reading) + ' ' + rateUnit : reading;
+      value.textContent = perSecond ? 'Среднее: ' + rateFormat.format(reading) + ' ' + rateUnit : 'Итого: ' + reading;
     });
     const x = plot.over.offsetLeft + plot.valToPos(plot.data[0][idx], 'x');
     const y = plot.over.offsetTop + top;
@@ -87,6 +109,9 @@ function createSeriesChart(get, lines, frames, range, quantity, {rateUnit = '', 
     const [start, finish] = range.current();
     const bucket = Math.max(minute, Math.ceil((finish - start) / (288 * minute)) * minute);
     const first = Math.floor(start / bucket) * bucket;
+    pointBucket = bucket;
+    pointFirst = first;
+    pointFinish = finish;
     const size = Math.ceil((finish - first) / bucket);
     const x = Array.from({length: size}, (_, i) => (Math.max(start, first + i * bucket) + Math.min(finish, first + (i + 1) * bucket)) / 2);
     const series = lines.map(() => Array(size).fill(0));
