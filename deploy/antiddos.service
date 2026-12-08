@@ -1,5 +1,5 @@
 [Unit]
-Description=AntiDDoS access log analyzer
+Description=LogBan access log analyzer
 After=local-fs.target nftables.service iptables.service
 
 [Service]

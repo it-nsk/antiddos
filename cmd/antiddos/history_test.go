@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/action"
-	"github.com/it-nsk/antiddos/internal/config"
-	"github.com/it-nsk/antiddos/internal/storage"
+	"github.com/it-nsk/logban/internal/action"
+	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/storage"
 )
 
 func TestHistoryRunUsesConfiguredRulesAndRecordsBackdatedDetections(t *testing.T) {

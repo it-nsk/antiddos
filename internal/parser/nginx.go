@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/request"
+	"github.com/it-nsk/logban/internal/request"
 )
 
 const nginxTimeLayout = "02/Jan/2006:15:04:05 -0700"

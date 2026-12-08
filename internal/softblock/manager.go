@@ -10,11 +10,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/blockpolicy"
-	"github.com/it-nsk/antiddos/internal/config"
-	"github.com/it-nsk/antiddos/internal/engine"
-	"github.com/it-nsk/antiddos/internal/softfeed"
-	"github.com/it-nsk/antiddos/internal/storage"
+	"github.com/it-nsk/logban/internal/blockpolicy"
+	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/engine"
+	"github.com/it-nsk/logban/internal/softfeed"
+	"github.com/it-nsk/logban/internal/storage"
 )
 
 type Outcome string

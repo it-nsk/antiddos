@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/configservice"
-	"github.com/it-nsk/antiddos/internal/softfeed"
-	"github.com/it-nsk/antiddos/internal/storage"
-	"github.com/it-nsk/antiddos/internal/webcontrol"
+	"github.com/it-nsk/logban/internal/configservice"
+	"github.com/it-nsk/logban/internal/softfeed"
+	"github.com/it-nsk/logban/internal/storage"
+	"github.com/it-nsk/logban/internal/webcontrol"
 )
 
 func TestSoftBlockRunPublishesDetectionAndStopsFeedSocket(t *testing.T) {

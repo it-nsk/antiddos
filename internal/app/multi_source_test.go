@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/storage"
+	"github.com/it-nsk/logban/internal/storage"
 )
 
 type messageHandler struct{ messages chan string }

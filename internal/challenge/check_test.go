@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/softfeed"
+	"github.com/it-nsk/logban/internal/softfeed"
 )
 
 func checkService(t *testing.T, now time.Time, decisions []softfeed.Decision) *Service {

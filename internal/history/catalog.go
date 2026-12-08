@@ -18,8 +18,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/metrics"
-	"github.com/it-nsk/antiddos/internal/storage"
+	"github.com/it-nsk/logban/internal/metrics"
+	"github.com/it-nsk/logban/internal/storage"
 	_ "github.com/mattn/go-sqlite3"
 )
 

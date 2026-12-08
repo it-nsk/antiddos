@@ -10,9 +10,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/it-nsk/antiddos/internal/webauth"
-	"github.com/it-nsk/antiddos/internal/webcontrol"
-	"github.com/it-nsk/antiddos/internal/webui"
+	"github.com/it-nsk/logban/internal/webauth"
+	"github.com/it-nsk/logban/internal/webcontrol"
+	"github.com/it-nsk/logban/internal/webui"
 	"golang.org/x/term"
 )
 

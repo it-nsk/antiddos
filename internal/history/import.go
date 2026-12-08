@@ -21,12 +21,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/config"
-	"github.com/it-nsk/antiddos/internal/engine"
-	"github.com/it-nsk/antiddos/internal/metrics"
-	"github.com/it-nsk/antiddos/internal/parser"
-	"github.com/it-nsk/antiddos/internal/request"
-	"github.com/it-nsk/antiddos/internal/storage"
+	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/engine"
+	"github.com/it-nsk/logban/internal/metrics"
+	"github.com/it-nsk/logban/internal/parser"
+	"github.com/it-nsk/logban/internal/request"
+	"github.com/it-nsk/logban/internal/storage"
 )
 
 const importAlgorithmVersion = "history-import-v4-response-time-published"

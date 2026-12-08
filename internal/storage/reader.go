@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/metrics"
+	"github.com/it-nsk/logban/internal/metrics"
 )
 
 // Reader never creates a database, changes permissions, or runs migrations.

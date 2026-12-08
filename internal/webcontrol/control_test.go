@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/challengeadmin"
-	"github.com/it-nsk/antiddos/internal/configservice"
-	"github.com/it-nsk/antiddos/internal/storage"
+	"github.com/it-nsk/logban/internal/challengeadmin"
+	"github.com/it-nsk/logban/internal/configservice"
+	"github.com/it-nsk/logban/internal/storage"
 )
 
 func TestChallengeMetricsProxy(t *testing.T) {

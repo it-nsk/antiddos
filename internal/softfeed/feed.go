@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/unixsocket"
+	"github.com/it-nsk/logban/internal/unixsocket"
 )
 
 const DefaultSocketPath = "/run/antiddos-soft-feed/feed.sock"

@@ -6,7 +6,7 @@ import (
 	"io"
 	"strconv"
 
-	"github.com/it-nsk/antiddos/internal/config"
+	"github.com/it-nsk/logban/internal/config"
 )
 
 func installSummaryCommand(args []string, out io.Writer) error {

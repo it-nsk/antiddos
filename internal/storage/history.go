@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/engine"
-	"github.com/it-nsk/antiddos/internal/metrics"
-	"github.com/it-nsk/antiddos/internal/request"
+	"github.com/it-nsk/logban/internal/engine"
+	"github.com/it-nsk/logban/internal/metrics"
+	"github.com/it-nsk/logban/internal/request"
 )
 
 // HistoryImportRecord describes one immutable, isolated historical database.

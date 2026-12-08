@@ -7,7 +7,7 @@ import (
 	"io"
 	"time"
 
-	challengeService "github.com/it-nsk/antiddos/internal/challenge"
+	challengeService "github.com/it-nsk/logban/internal/challenge"
 )
 
 func challengeKeysCommand(args []string, out io.Writer, now time.Time) error {

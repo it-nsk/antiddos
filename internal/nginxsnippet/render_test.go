@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/it-nsk/antiddos/internal/config"
+	"github.com/it-nsk/logban/internal/config"
 )
 
 func TestRenderSiteIncludes(t *testing.T) {

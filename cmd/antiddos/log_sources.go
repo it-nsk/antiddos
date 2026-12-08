@@ -14,9 +14,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/it-nsk/antiddos/internal/config"
-	"github.com/it-nsk/antiddos/internal/parser"
-	"github.com/it-nsk/antiddos/internal/reader"
+	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/parser"
+	"github.com/it-nsk/logban/internal/reader"
 	"golang.org/x/sys/unix"
 )
 

@@ -19,17 +19,17 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/it-nsk/antiddos/internal/action"
-	"github.com/it-nsk/antiddos/internal/app"
-	"github.com/it-nsk/antiddos/internal/blockpolicy"
-	challengeService "github.com/it-nsk/antiddos/internal/challenge"
-	"github.com/it-nsk/antiddos/internal/challengeadmin"
-	"github.com/it-nsk/antiddos/internal/config"
-	"github.com/it-nsk/antiddos/internal/control"
-	"github.com/it-nsk/antiddos/internal/metrics"
-	"github.com/it-nsk/antiddos/internal/softfeed"
-	"github.com/it-nsk/antiddos/internal/storage"
-	"github.com/it-nsk/antiddos/internal/webcontrol"
+	"github.com/it-nsk/logban/internal/action"
+	"github.com/it-nsk/logban/internal/app"
+	"github.com/it-nsk/logban/internal/blockpolicy"
+	challengeService "github.com/it-nsk/logban/internal/challenge"
+	"github.com/it-nsk/logban/internal/challengeadmin"
+	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/control"
+	"github.com/it-nsk/logban/internal/metrics"
+	"github.com/it-nsk/logban/internal/softfeed"
+	"github.com/it-nsk/logban/internal/storage"
+	"github.com/it-nsk/logban/internal/webcontrol"
 )
 
 const usage = `Usage:

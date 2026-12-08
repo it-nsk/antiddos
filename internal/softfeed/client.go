@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/hostpattern"
+	"github.com/it-nsk/logban/internal/hostpattern"
 )
 
 const (

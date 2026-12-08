@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/storage"
+	"github.com/it-nsk/logban/internal/storage"
 )
 
 func TestCatalogPublishesAdjacentCoverageAndRejectsOverlap(t *testing.T) {

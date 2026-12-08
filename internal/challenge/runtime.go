@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/softfeed"
-	"github.com/it-nsk/antiddos/internal/unixsocket"
+	"github.com/it-nsk/logban/internal/softfeed"
+	"github.com/it-nsk/logban/internal/unixsocket"
 )
 
 const (

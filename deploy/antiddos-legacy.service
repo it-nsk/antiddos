@@ -1,5 +1,5 @@
 [Unit]
-Description=AntiDDoS access log analyzer (legacy systemd)
+Description=LogBan access log analyzer (legacy systemd)
 After=local-fs.target iptables.service
 
 [Service]

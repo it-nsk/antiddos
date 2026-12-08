@@ -7,7 +7,7 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/engine"
+	"github.com/it-nsk/logban/internal/engine"
 )
 
 const (

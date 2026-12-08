@@ -26,7 +26,7 @@ readonly challenge_keys_path="${challenge_config_dir}/keys.json"
 readonly state_dir="/var/lib/antiddos"
 readonly web_state_dir="/var/lib/antiddos-web"
 readonly web_users_db="/var/lib/antiddos-web/users.sqlite"
-readonly github_repository="it-nsk/antiddos"
+readonly github_repository="it-nsk/logban"
 
 log_file_override=""
 ssh_log_file=""
@@ -77,7 +77,7 @@ Options:
   --soft-block     Install the checker explicitly (also included by supported Quick Start installs)
   --disable-soft-block  Stop and remove the challenge checker unit
   --confirm-nginx-detached  Confirm all generated Nginx includes were removed and Nginx was reloaded
-  --migrate-from-nftables  Offline removal of the validated AntiDDoS nftables table when switching to soft-block
+  --migrate-from-nftables  Offline removal of the validated LogBan nftables table when switching to soft-block
   --local          Use the built binary and deploy files from this checkout (development only)
   -h, --help       Show this help
 

@@ -3,7 +3,7 @@ ARG LOGBAN_VERSION=v0.8.15
 WORKDIR /release
 RUN set -eu; \
     asset=antiddos-linux-amd64.tar.gz; \
-    base_url="https://github.com/it-nsk/antiddos/releases/download/${LOGBAN_VERSION}"; \
+    base_url="https://github.com/it-nsk/logban/releases/download/${LOGBAN_VERSION}"; \
     wget -q "${base_url}/${asset}"; \
     wget -q "${base_url}/${asset}.sha256"; \
     sha256sum -c "${asset}.sha256"; \

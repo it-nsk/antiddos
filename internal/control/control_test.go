@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/action"
+	"github.com/it-nsk/logban/internal/action"
 )
 
 type fakeUnblocker struct{ got netip.Addr }

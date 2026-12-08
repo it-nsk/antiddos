@@ -1,5 +1,5 @@
 [Unit]
-Description=AntiDDoS local web interface
+Description=LogBan local web interface
 After=antiddos.service
 Wants=antiddos.service
 
