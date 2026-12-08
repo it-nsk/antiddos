@@ -72,7 +72,7 @@ includes; `http-shared.conf` должен подключаться только 
 установите компоненты, не разрешая установщику менять активный Nginx:
 
 ```sh
-sudo bash /tmp/antiddos-install.sh --web --soft-block --skip-nginx-setup
+sudo bash /tmp/logban-install.sh --web --soft-block --skip-nginx-setup
 ```
 
 Откройте `/etc/antiddos/config.json` и добавьте необходимые параметры в

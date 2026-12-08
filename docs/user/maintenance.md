@@ -40,8 +40,8 @@ sudo -u antiddos /usr/local/bin/antiddos monitor --once --limit 50
 ```sh
 sudo cp -a /etc/antiddos/config.json /etc/antiddos/config.json.before-v0.8.23
 curl -fsSL https://raw.githubusercontent.com/it-nsk/logban/v0.8.23/scripts/install.sh \
-  -o /tmp/antiddos-install.sh
-sudo bash /tmp/antiddos-install.sh --web --skip-nginx-setup
+  -o /tmp/logban-install.sh
+sudo bash /tmp/logban-install.sh --web --skip-nginx-setup
 ```
 
 `--skip-nginx-setup` оставляет активный Nginx без автоматических изменений.

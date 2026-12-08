@@ -9,7 +9,7 @@
 Перед включением soft-block оставьте правило в `dry_run` и проверьте, что источник действительно является HTTP access log. После подготовки обновите компоненты с установщиком, если это требуется, но используйте `--skip-nginx-setup`, чтобы явно запретить автоматическое редактирование Nginx:
 
 ```sh
-sudo bash /tmp/antiddos-install.sh --version v0.8.23 --web --soft-block --skip-nginx-setup
+sudo bash /tmp/logban-install.sh --version v0.8.23 --web --soft-block --skip-nginx-setup
 ```
 
 Если компоненты уже установлены, повторно запускать установщик только ради подключения сайта не нужно.

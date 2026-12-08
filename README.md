@@ -28,7 +28,7 @@ Linux service that analyzes Nginx access logs, records traffic and detections in
 1. На удалённом сервере по SSH установить daemon и UI одной командой:
 
 ```shell
-curl -fsSL https://raw.githubusercontent.com/it-nsk/logban/dev/scripts/install.sh -o /tmp/antiddos-install.sh && sudo bash /tmp/antiddos-install.sh --web
+curl -fsSL https://raw.githubusercontent.com/it-nsk/logban/dev/scripts/install.sh -o /tmp/logban-install.sh && sudo bash /tmp/logban-install.sh --web
 ```
 
 Установщик запросит данные регистрации, создаст системные сервисы, попросит
@@ -303,7 +303,7 @@ CAPTCHA требует checker и небольших include-файлов Nginx.
 1. Установите checker той же командой установки, добавив `--soft-block`:
 
    ```shell
-   sudo bash /tmp/antiddos-install.sh --web --soft-block
+   sudo bash /tmp/logban-install.sh --web --soft-block
    ```
 
 2. В `/etc/antiddos/config.json` добавьте `soft_block.sites`: задайте короткий
@@ -431,7 +431,7 @@ LogBan не обрабатывает только `GET /`. Каждый parser �
 <summary><strong>3. CAPTCHA: мягкий уровень для одного сайта</strong></summary>
 
 Это HTTP-only механизм. До смены JSON необходимо установить checker
-`sudo bash /tmp/antiddos-install.sh --soft-block`, создать dedicated access log
+`sudo bash /tmp/logban-install.sh --soft-block`, создать dedicated access log
 сайта и подключить сгенерированные Nginx snippets. Для этого требуется ручная
 проверка `nginx -t` и reload Nginx; на обычный dry-run это не влияет.
 
@@ -491,7 +491,7 @@ sudo systemctl restart antiddos
 The Quick Start command above installs the GUI and creates its first administrator. To enable it after installing the daemon without `--web`, rerun the installer with `--web`. The GUI listens on `127.0.0.1:8080` by default; open it on the server or create an SSH tunnel from your computer:
 
 ```shell
-sudo bash /tmp/antiddos-install.sh --web
+sudo bash /tmp/logban-install.sh --web
 # On your computer, in a separate terminal:
 ssh -N -L 65001:127.0.0.1:8080 <ssh-user>@<server-address>
 # Then open http://127.0.0.1:65001 in your computer's browser
@@ -1043,7 +1043,7 @@ go build ./cmd/antiddos
 The GitHub Actions release workflow builds Linux amd64 archives for tags beginning with `v`. To install a specific release, pass `--version` to the installer, for example:
 
 ```shell
-sudo bash /tmp/antiddos-install.sh --version v0.3.0
+sudo bash /tmp/logban-install.sh --version v0.3.0
 ```
 
 ### Обновление работающей установки
@@ -1052,8 +1052,8 @@ sudo bash /tmp/antiddos-install.sh --version v0.3.0
 
 ```shell
 curl -fsSL https://raw.githubusercontent.com/it-nsk/logban/vX.Y.Z/scripts/install.sh \
-  -o /tmp/antiddos-install.sh
-sudo bash /tmp/antiddos-install.sh --version vX.Y.Z
+  -o /tmp/logban-install.sh
+sudo bash /tmp/logban-install.sh --version vX.Y.Z
 ```
 
 Installer заменяет `/usr/local/bin/antiddos` и systemd unit-файлы, затем

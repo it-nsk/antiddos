@@ -18,8 +18,8 @@
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/it-nsk/logban/v0.8.23/scripts/install.sh \
-  -o /tmp/antiddos-install.sh
-sudo bash /tmp/antiddos-install.sh --web --skip-nginx-setup
+  -o /tmp/logban-install.sh
+sudo bash /tmp/logban-install.sh --web --skip-nginx-setup
 ```
 
 Флаг `--skip-nginx-setup` оставляет конфигурацию Nginx без изменений во время
