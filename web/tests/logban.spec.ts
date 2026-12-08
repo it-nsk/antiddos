@@ -1,6 +1,6 @@
 import {readFileSync,writeFileSync} from 'node:fs';
 import {test,expect} from '@playwright/test';
-async function login(page:any,user='admin') {
+async function login(page:any,user='admin@logban.app') {
  await page.goto('/');
  await page.getByLabel('Пользователь',{exact:true}).fill(user);
  await page.getByLabel('Пароль',{exact:true}).fill('test-only-long-password');
