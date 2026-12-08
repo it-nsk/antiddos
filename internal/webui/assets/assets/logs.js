@@ -10,7 +10,9 @@ function initLogs({sources: demoSources, frames}, records, detectionsRange) {
     let graph, traffic;
     function loadSources() {
       const select = get('source');
-      const names = [...new Set([...window.logbanSources().map(item => item.name), ...demoSources])];
+      const traffic = item => ['nginx_combined','nginx_custom'].includes(item.format) &&
+        (item.format === 'nginx_combined' || (item.pattern || '').includes('$request') && item.pattern.includes('$body_bytes_sent'));
+      const names = [...new Set([...window.logbanSources().filter(traffic).map(item => item.name), ...demoSources])];
       if (graph && names.every((name, i) => select.options[i + 1]?.value === name) && select.length === names.length + 1) return;
       const selected = select.value;
       select.options.length = 1;
