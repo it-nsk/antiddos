@@ -2,6 +2,17 @@
 
 Linux service that analyzes Nginx access logs, records traffic and detections in SQLite, and can temporarily block client IPs through nftables or iptables+ipset.
 
+## Документация пользователя
+
+Инструкции для установки и повседневной настройки вынесены в [руководство пользователя](docs/user/README.md). Начните с [Quick Start для v0.8.22](docs/user/quick-start.md), затем выберите нужную тему:
+
+- [Настройка CAPTCHA и soft-block](docs/user/captcha.md) — настройка через панель или CLI и подключение Nginx.
+- [Источники и правила](docs/user/rules.md) — настройка обнаружения и режим наблюдения.
+- [Обслуживание и диагностика](docs/user/maintenance.md) — службы, журналы, обновление и восстановление.
+- [Запуск с Docker](docs/user/docker.md) — LogBan на хосте или в Compose рядом с Nginx.
+
+Другие разделы руководства и статус документации перечислены в `docs/user/README.md`.
+
 ## Поддерживаемые ОС
 
 - **Ubuntu Server 24.04.5 LTS (x86_64)** — основная поддерживаемая ОС.
@@ -30,21 +41,15 @@ systemd-хостах `--web` также устанавливает checker и nf
 задайте `NO_COLOR=1`.
 
 2. На своём рабочем компьютере, не на сервере, открыть SSH-туннель и перейти
-на `http://127.0.0.1:8080`:
+   на `http://127.0.0.1:65001`:
 
 ```shell
-ssh -N -L 8080:127.0.0.1:8080 <ssh-user>@<server-address>
+ssh -N -L 65001:127.0.0.1:8080 <ssh-user>@<server-address>
 ```
 
 UI не доступен напрямую из интернета: открывайте его через SSH-туннель.
-Держите SSH-команду запущенной, пока работаете в UI. Если порт `8080` занят,
-выполните вместо предыдущей команды:
-
-```shell
-ssh -N -L 18080:127.0.0.1:8080 <ssh-user>@<server-address>
-```
-
-Затем откройте `http://127.0.0.1:18080`.
+Держите SSH-команду запущенной, пока работаете в UI. Порт `65001` на вашем
+компьютере перенаправляется на порт панели `8080` на сервере.
 
 Проверьте список в **Источники логов**. Для недостающего журнала нажмите
 **Добавить источник** и укажите имя, абсолютный путь и формат.
@@ -196,8 +201,13 @@ Compose запускает `antiddos run` напрямую. Пути внутр�
 ```shell
 sudo install -d -m 0755 /srv/logban/nginx-logs
 cd examples/docker-nginx-host
-sudo docker compose --profile container-logban up -d --build --wait
+sudo docker compose --profile container-logban build --build-arg LOGBAN_VERSION=v0.8.22 logban
+sudo docker compose --profile container-logban up -d --wait
 ```
+
+В `Dockerfile.logban` по умолчанию задан более старый тег `v0.8.15`; для
+установки именно v0.8.22 передайте build argument, как в команде выше. Подробные
+шаги и второй вариант размещения описаны в [руководстве пользователя](docs/user/docker.md).
 
 Для проверки отправьте 10 запросов к `/` за 5 секунд и запрос к отсутствующему
 файлу. `sudo docker compose logs logban` покажет срабатывания по обоим журналам.
@@ -483,8 +493,8 @@ The Quick Start command above installs the GUI and creates its first administrat
 ```shell
 sudo bash /tmp/antiddos-install.sh --web
 # On your computer, in a separate terminal:
-ssh -N -L 8080:127.0.0.1:8080 <ssh-user>@<server-address>
-# Then open http://127.0.0.1:8080 in your computer's browser
+ssh -N -L 65001:127.0.0.1:8080 <ssh-user>@<server-address>
+# Then open http://127.0.0.1:65001 in your computer's browser
 ```
 
 Replace `<ssh-user>` and `<server-address>` with your server's SSH login and hostname or IP. Keep the SSH command running while using the GUI. The installer prints these steps after a successful web install.
@@ -530,7 +540,7 @@ The installer prints the GUI URL and SSH tunnel command. After changing rules or
 
 For a manual server test, sign in as `admin`. Check **Overview** for traffic graphs and configured log sources; **Detections** for recent detections and active blocks; **Rules and filters** for each rule's path expression and whitelist. Change a rule expression to `^/login$`, add a documentation IP such as `192.0.2.10`, save, and confirm the page says a daemon restart is required. Restart with `sudo systemctl restart antiddos`, reload the page, and confirm the saved values remain. Add a `viewer` with the CLI and sign in as that user: the data remains visible, while rule editing and the Users page are unavailable. Changing a user's password with the CLI revokes that user's existing sessions.
 
-For remote access, keep the GUI bound to loopback and use `ssh -L 8080:127.0.0.1:8080 user@server`. A public deployment should use a dedicated HTTPS virtual host in the existing reverse proxy; set its exact URL as `ANTIDDOS_WEB_ORIGIN` in `/etc/default/antiddos-web`, then restart `antiddos-web`. The web service has no firewall capability and talks to the daemon through a restricted Unix socket that exposes statistics and validated rule/whitelist edits.
+For remote access, keep the GUI bound to loopback and use `ssh -L 65001:127.0.0.1:8080 user@server`. Open `http://127.0.0.1:65001` locally. A public deployment should use a dedicated HTTPS virtual host in the existing reverse proxy; set its exact URL as `ANTIDDOS_WEB_ORIGIN` in `/etc/default/antiddos-web`, then restart `antiddos-web`. The web service has no firewall capability and talks to the daemon through a restricted Unix socket that exposes statistics and validated rule/whitelist edits.
 
 The default config watches one access log. For multiple logs, use `log_sources` and bind each rule to a source with `log_source` (example below).
 

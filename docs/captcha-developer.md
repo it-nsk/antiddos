@@ -38,5 +38,6 @@ Nginx, PHP-FPM, checker, daemon, отдельную SQLite, сертификат
 Текст challenge temporarily unavailable в прежних версиях мог означать
 лимит заданий или ошибку provider. Проверяйте HTTP-статус и метрику fail_open.
 
-Границы выполненных прогонов и состояние выпуска приведены в
-captcha-subdomains-acceptance.md и captcha-nginx-automation-plan.md.
+Пользовательский порядок настройки приведён в
+[руководстве CAPTCHA](user/captcha.md). Перед изменением checker сверяйте
+параметры CLI и конфигурацию с кодом текущего релиза.
