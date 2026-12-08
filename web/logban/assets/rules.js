@@ -230,9 +230,17 @@ function initRules(samples, sourceList) {
     if (selected) select.value = selected;
   }
 
+  let durationDirty = {block: false, repeat: false, ttl: false};
+  function displayDurationPreset(value, presets) {
+    const seconds = durationSeconds(value);
+    if (seconds == null) return '';
+    return presets.find(preset => durationSeconds(preset) === seconds) || '';
+  }
+
   function open(rule) {
     if (!rule && !editable) return;
     original = rule;
+    durationDirty = {block: false, repeat: false, ttl: false};
     returnFocus = rule?.id;
     const available = new Map(window.logbanSources().map(source => [source.name, source.path]));
     if (rule && !available.has(rule.source)) available.set(rule.source, sampleSources.get(rule.source) ?? '');
@@ -253,23 +261,25 @@ function initRules(samples, sourceList) {
     get('action').disabled = !editable;
     get('action').title = '';
     const duration = draft.blockDuration || '';
-    get('block-duration').value = ['5m','15m','1h','24h','168h','576h','permanent',''].includes(duration) ? duration : 'custom';
+    const durationPreset = displayDurationPreset(duration, ['5m','15m','1h','24h','168h','576h']);
+    get('block-duration').value = durationPreset || (duration === 'permanent' || !duration ? duration : 'custom');
     get('block-duration-custom').value = get('block-duration').value === 'custom' ? duration : '';
     const repeatEnabled = Number(draft.repeatBlockMultiplier) > 1;
     get('repeat-enabled').checked = repeatEnabled;
     get('repeat-multiplier').value = String(repeatEnabled ? draft.repeatBlockMultiplier : 2);
     const repeatMax = draft.repeatBlockMaxDuration || '24h';
-    get('repeat-max-duration').value = ['15m','1h','24h','168h','576h'].includes(repeatMax) ? repeatMax : 'custom';
+    get('repeat-max-duration').value = displayDurationPreset(repeatMax, ['15m','1h','24h','168h','576h']) || 'custom';
     get('repeat-max-custom').value = get('repeat-max-duration').value === 'custom' ? repeatMax : '';
     const ttl = get('captcha-ttl');
     ttl.querySelector('[data-configured-ttl]')?.remove();
     const configuredTTL = draft.captchaTTL || configState.config.soft_block?.cookie_ttl || '30m';
+    const ttlPreset = displayDurationPreset(configuredTTL, [...ttl.options].map(option => option.value));
     if (![...ttl.options].some(option => option.value === configuredTTL)) {
       const option = new Option(configuredTTL, configuredTTL);
       option.dataset.configuredTtl = '';
       ttl.add(option);
     }
-    ttl.value = configuredTTL;
+    ttl.value = ttlPreset || configuredTTL;
     updateActionFields();
     get('title').textContent = !editable ? 'Просмотр правила' : rule ? 'Редактировать правило' : 'Добавить правило';
     get('save').hidden = !editable;
@@ -330,10 +340,7 @@ function initRules(samples, sourceList) {
   }
 
   function renderCaptchaCommands(id) {
-    const variableID = id.replace(/[_-]/g, c => '_' + c.charCodeAt(0).toString(16));
     const site = configState.config.soft_block?.sites?.[id];
-    const logSource = site?.log_sources?.[0] || id;
-    const path = configState.config.sources.find(item => item.id === logSource)?.path || '';
     const hasWildcard = site?.hosts?.some(host => host.startsWith('*.'));
     const snippet = '/etc/nginx/snippets/antiddos-' + id + (hasWildcard ? '-subdomains' : '');
     const escapedHost = (site?.hosts?.find(host => !host.startsWith('*.')) || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -385,7 +392,10 @@ function initRules(samples, sourceList) {
       } else if (current) current.lines.push(line);
     }
     if (current) blocks.push(current);
-    container.replaceChildren(...blocks.map(block => {
+    const manualNotice = document.createElement('div');
+    manualNotice.className = 'alert alert-info mb-2';
+    manualNotice.textContent = 'Автоматическое изменение конфигурации Nginx временно отключено. Сгенерируйте snippets и выполните указанные ручные шаги после проверки конфигурации.';
+    container.replaceChildren(manualNotice, ...blocks.map(block => {
       const card = document.createElement('div');
       card.className = 'border rounded p-2 mb-2 bg-body';
       const title = document.createElement('div');
@@ -408,36 +418,6 @@ function initRules(samples, sourceList) {
       card.prepend(title);
       return card;
     }));
-    if (site && /^[A-Za-z0-9_-]{1,64}$/.test(id)) {
-      const automatic = document.createElement('div');
-      automatic.className = 'border rounded p-2 mb-2';
-      const note = document.createElement('p');
-      note.textContent = 'Скопируйте команду в терминал сервера. Она сохранит резервные копии, подключит CAPTCHA и проверит Nginx. При ошибке проверки файлы восстановятся. После успешной проверки сервисы перезапустятся. При ошибке пришлите её текст в поддержку.';
-      const command = document.createElement('pre');
-      command.style.whiteSpace = 'pre-wrap';
-      command.style.overflowWrap = 'anywhere';
-      const rule = configState.config.engine?.rules?.find(item => item.action === 'soft_block' && item.log_source === logSource);
-      command.textContent = 'sudo python3 /usr/local/libexec/antiddos/nginx-setup.py --connect-site ' + id + ' --snippets ' + snippet + ' --apply && sudo nginx -t && sudo systemctl restart nginx antiddos antiddos-challenge';
-      const copy = document.createElement('button');
-      copy.type = 'button';
-      copy.className = 'btn btn-sm btn-outline-secondary';
-      copy.textContent = 'Скопировать команду подключения';
-      copy.addEventListener('click', async () => {
-        try {
-          await navigator.clipboard.writeText(command.textContent);
-          copy.textContent = 'Скопировано';
-        } catch {
-          copy.textContent = 'Выделите команду и скопируйте вручную';
-        }
-      });
-      const manual = document.createElement('details');
-      const summary = document.createElement('summary');
-      summary.textContent = 'Ручное подключение для администратора';
-      manual.append(summary, ...container.childNodes);
-      container.append(manual);
-      automatic.append(note, command, copy);
-      container.prepend(automatic);
-    }
   }
 
   function updateActionFields() {
@@ -452,7 +432,10 @@ function initRules(samples, sourceList) {
     get('custom-command-options').hidden = action !== 'custom';
     const permanent = get('block-duration').querySelector('option[value="permanent"]');
     if (permanent) permanent.disabled = action !== 'nftables';
-    if (action === 'iptables' && get('block-duration').value === 'permanent') get('block-duration').value = '';
+    if (action === 'iptables' && get('block-duration').value === 'permanent') {
+      get('block-duration').value = '';
+      durationDirty.block = true;
+    }
     const command = {
       nftables: 'nft add element inet antiddos blocked { <IP> timeout <срок> }',
       iptables: 'ipset add antiddos-blocked <IP> timeout <срок>',
@@ -539,12 +522,13 @@ function initRules(samples, sourceList) {
   get('enabled').addEventListener('change', updateStateLabel);
   get('action').addEventListener('change', updateActionFields);
   get('source').addEventListener('change', updateActionFields);
-  get('captcha-ttl').addEventListener('change', updateActionFields);
-  get('block-duration').addEventListener('change', updateActionFields);
+  get('captcha-ttl').addEventListener('change', () => { durationDirty.ttl = true; updateActionFields(); });
+  get('block-duration').addEventListener('change', () => { durationDirty.block = true; updateActionFields(); });
   get('repeat-enabled').addEventListener('change', updateActionFields);
   get('repeat-multiplier').addEventListener('change', updateActionFields);
-  get('repeat-max-duration').addEventListener('change', updateActionFields);
-  get('repeat-max-custom').addEventListener('input', updateActionFields);
+  get('repeat-max-duration').addEventListener('change', () => { durationDirty.repeat = true; updateActionFields(); });
+  get('repeat-max-custom').addEventListener('input', () => { durationDirty.repeat = true; updateActionFields(); });
+  get('block-duration-custom').addEventListener('input', () => { durationDirty.block = true; updateActionFields(); });
   form.addEventListener('input', event => event.target.setCustomValidity?.(''));
   get('add').addEventListener('click', () => open(null));
   document.addEventListener('logban-new-action', event => {
@@ -566,9 +550,9 @@ function initRules(samples, sourceList) {
       if (['enabled', 'blockDuration', 'captchaTTL', 'repeatBlockMultiplier', 'repeatBlockMaxDuration'].includes(field)) continue;
       rule[field] = get(field).value.trim();
     }
-    rule.blockDuration = get('block-duration').value === 'custom' ? get('block-duration-custom').value.trim() : get('block-duration').value;
+    rule.blockDuration = durationDirty.block ? (get('block-duration').value === 'custom' ? get('block-duration-custom').value.trim() : get('block-duration').value) : (original?.blockDuration || '');
     rule.repeatBlockMultiplier = get('repeat-enabled').checked ? Number(get('repeat-multiplier').value) : 1;
-    rule.repeatBlockMaxDuration = get('repeat-max-duration').value === 'custom' ? get('repeat-max-custom').value.trim() : get('repeat-max-duration').value;
+    rule.repeatBlockMaxDuration = durationDirty.repeat ? (get('repeat-max-duration').value === 'custom' ? get('repeat-max-custom').value.trim() : get('repeat-max-duration').value) : (original?.repeatBlockMaxDuration || '');
     if (rule.repeatBlockMultiplier === 1) rule.repeatBlockMaxDuration = '';
     if (rule.blockDuration && rule.blockDuration !== 'permanent' && !/^(?=.*\d)(?:\d+(?:ns|us|µs|ms|s|m|h))+$/i.test(rule.blockDuration)) {
       get('block-duration-custom').setCustomValidity('Укажите длительность, например 90s, 15m или 2h30m.');
@@ -578,7 +562,7 @@ function initRules(samples, sourceList) {
       get('repeat-max-custom').setCustomValidity('Укажите положительный максимальный срок, например 2h или 24h.');
     }
     if (rule.repeatBlockMultiplier > 1) validateIPSetDuration(rule.repeatBlockMaxDuration, get('repeat-max-custom'));
-    rule.captchaTTL = get('captcha-ttl').value;
+    rule.captchaTTL = durationDirty.ttl ? get('captcha-ttl').value : (original?.captchaTTL || configState.config.soft_block?.cookie_ttl || '');
     rule.enabled = get('enabled').checked;
     rule.threshold = Number(rule.threshold);
     if (!rule.id || /\s/.test(rule.id)) get('id').setCustomValidity('Введите имя правила без пробелов.');

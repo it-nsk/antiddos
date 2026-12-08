@@ -87,6 +87,37 @@ test('custom CAPTCHA TTL is shown when editing a soft-block rule',async({page})=
  await page.getByRole('button',{name:'Редактировать homepage',exact:true}).click();
  await expect(page.getByLabel('TTL прохождения CAPTCHA',{exact:true})).toHaveValue('1m');
 });
+test('duration aliases display as presets while no-op save preserves raw values',async({page})=>{
+ let putBody:any;
+ await page.route('**/api/config',async route=>{
+  const response=await route.fetch();const body=await response.json();
+  body.config.block_mode='hybrid';
+  body.config.soft_block={cookie_ttl:'86400s',sites:{main:{hosts:['example.test'],log_sources:['main']}}};
+  body.config.rules=body.config.rules.map((rule:any,index:number)=>index===0?{...rule,action:'soft_block',block_duration:'86400s',repeat_block_multiplier:2,repeat_block_max_duration:'1440m'}:rule);
+  body.daemon.block_mode='hybrid';
+  await route.fulfill({response,json:body});
+ });
+ await page.route('**/api/config/rules',async route=>{ putBody=route.request().postDataJSON(); await route.continue(); });
+ await login(page);await page.goto('/#rules');
+ await page.getByRole('button',{name:'Редактировать homepage',exact:true}).click();
+ await expect(page.locator('#rule-block-duration')).toHaveValue('24h');
+ await expect(page.locator('#rule-repeat-max-duration')).toHaveValue('24h');
+ await expect(page.locator('#rule-captcha-ttl')).toHaveValue('24h');
+ await page.locator('#rule-save').click();
+ await expect.poll(()=>putBody?.rules?.homepage?.block_duration).toBe('86400s');
+ await expect(putBody.rules.homepage.repeat_block_max_duration).toBe('1440m');
+ expect(putBody.cookie_ttl).toBeUndefined();
+});
+test('custom block duration edit and preset switch are sent explicitly',async({page})=>{
+ let putBody:any;
+ await page.route('**/api/config/rules',async route=>{ putBody=route.request().postDataJSON(); await route.continue(); });
+ await login(page);await page.goto('/#rules');
+ await page.getByRole('button',{name:'Редактировать homepage',exact:true}).click();
+ await page.locator('#rule-block-duration').selectOption('custom');
+ await page.locator('#rule-block-duration-custom').fill('3h');
+ await page.locator('#rule-save').click();
+ await expect.poll(()=>putBody?.rules?.homepage?.block_duration).toBe('3h');
+});
 test('allowlist persists and a stale revision is rejected',async({page})=>{
  await login(page);await page.goto('/#allowlist');
  await expect(page.locator('#allow-addresses')).toBeVisible();
