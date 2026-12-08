@@ -78,7 +78,7 @@ function initSources(initial) {
     return uiSources();
   }
 
-  window.logbanSources = () => sources.map(({name, path}) => ({name, path}));
+  window.logbanSources = () => sources.map(({name, path, format, pattern}) => ({name, path, format, pattern}));
 
   function render() {
     const list = get('list');

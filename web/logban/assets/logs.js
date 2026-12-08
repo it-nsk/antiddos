@@ -12,12 +12,13 @@ function initLogs({sources: demoSources, frames}, records, detectionsRange) {
       const select = get('source');
       const traffic = item => ['nginx_combined','nginx_custom'].includes(item.format) &&
         (item.format === 'nginx_combined' || (item.pattern || '').includes('$request') && item.pattern.includes('$body_bytes_sent'));
+      const allNames = [...new Set([...window.logbanSources().map(item => item.name), ...demoSources])];
       const names = [...new Set([...window.logbanSources().filter(traffic).map(item => item.name), ...demoSources])];
-      if (graph && names.every((name, i) => select.options[i + 1]?.value === name) && select.length === names.length + 1) return;
+      if (graph && allNames.every((name, i) => select.options[i + 1]?.value === name) && select.length === allNames.length + 1) return;
       const selected = select.value;
       select.options.length = 1;
-      for (const name of names) select.add(new Option(name, name));
-      select.value = names.includes(selected) ? selected : '';
+      for (const name of allNames) select.add(new Option(name, name));
+      select.value = allNames.includes(selected) ? selected : '';
       graph?.destroy();
       traffic?.destroy();
       const palette = ['#d78c34', '#10828f', '#9370b5', '#4385f5'];
