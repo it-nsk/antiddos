@@ -10,7 +10,7 @@ import (
 	"time"
 
 	altcha "github.com/altcha-org/altcha-lib-go/v2"
-	"github.com/it-nsk/antiddos/internal/softfeed"
+	"github.com/it-nsk/logban/internal/softfeed"
 )
 
 func testState(t *testing.T, now time.Time) *softfeed.State {

@@ -13,7 +13,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/action"
+	"github.com/it-nsk/logban/internal/action"
 )
 
 const DefaultSocketPath = "/run/antiddos/control.sock"

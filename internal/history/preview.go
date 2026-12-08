@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/parser"
+	"github.com/it-nsk/logban/internal/parser"
 )
 
 const (

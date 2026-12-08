@@ -19,9 +19,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/config"
-	"github.com/it-nsk/antiddos/internal/configservice"
-	"github.com/it-nsk/antiddos/internal/history"
+	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/configservice"
+	"github.com/it-nsk/logban/internal/history"
 )
 
 type HistoryJobRequest struct {

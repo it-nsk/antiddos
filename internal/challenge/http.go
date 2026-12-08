@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/hostpattern"
-	"github.com/it-nsk/antiddos/internal/softfeed"
+	"github.com/it-nsk/logban/internal/hostpattern"
+	"github.com/it-nsk/logban/internal/softfeed"
 )
 
 //go:embed assets/*.js

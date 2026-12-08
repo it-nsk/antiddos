@@ -255,7 +255,7 @@ function CaptchaRuleHelp() {
         Проверка:{" "}
         <code>sudo /usr/local/bin/antiddos soft-block doctor --config /etc/antiddos/config.json --site &lt;site_id&gt;</code>.{" "}
         <a
-          href="https://github.com/it-nsk/antiddos#soft-block-captcha-setup"
+          href="https://github.com/it-nsk/logban#soft-block-captcha-setup"
           target="_blank"
           rel="noreferrer"
         >
@@ -281,7 +281,7 @@ function App() {
   if (checking)
     return (
       <div className="login">
-        <p>Подключение к AntiDDoS…</p>
+        <p>Подключение к LogBan…</p>
       </div>
     );
   return session ? (
@@ -304,7 +304,7 @@ function Login({
   return (
     <main className="login">
       <div className="login-brand">
-        A<span>AntiDDoS</span>
+        A<span>LogBan</span>
       </div>
       <form
         className="login-card"
@@ -327,7 +327,7 @@ function Login({
         }}
       >
         <p className="eyebrow">ПАНЕЛЬ УПРАВЛЕНИЯ</p>
-        <h1>Вход в AntiDDoS</h1>
+        <h1>Вход в LogBan</h1>
         <p className="muted">Статистика, срабатывания и разрешённые адреса.</p>
         <label>
           Пользователь
@@ -632,7 +632,7 @@ function Workspace({
         <a className="brand" href="/">
           A
           <span>
-            AntiDDoS<small>МОНИТОРИНГ И ЗАЩИТА</small>
+            LogBan<small>МОНИТОРИНГ И ЗАЩИТА</small>
           </span>
         </a>
         <nav>
@@ -1999,7 +1999,7 @@ function Blocks({ data, rules, admin, onReconcile, onUnblock }: { data: Dashboar
                   <td>{sourceByRule.get(b.rule) || "источник неизвестен"}</td>
                   <td>{b.rule}</td>
 				  <td>{{dry_run:"Наблюдение",nftables:"Блокировка nftables",iptables:"Блокировка iptables",soft_block:"Проверка CAPTCHA",custom:"Своё действие",manual:"Ручная блокировка",external:"Внешний firewall",observe:"Наблюдение",block:"Блокировка (исторический тип не определён)"}[b.action] || b.action}</td>
-				  <td>{b.origin === "external" ? "Внешний firewall" : "Обнаружение AntiDDoS"}</td>
+				  <td>{b.origin === "external" ? "Внешний firewall" : "Обнаружение LogBan"}</td>
                   <td>{dt(b.started_at)}</td>
                   <td>{dt(b.expires_at)}</td>
                   <td>{Math.max(0, b.expires_at - data.updated_at)} с</td>
@@ -2304,7 +2304,7 @@ function Whitelist({
         nftables: служба сохраняет <code>CAP_NET_ADMIN</code> и блокирует IP на
         портах <code>block_tcp_ports</code>.{" "}
         <a
-          href="https://github.com/it-nsk/antiddos#nftables-blocking-setup"
+          href="https://github.com/it-nsk/logban#nftables-blocking-setup"
           target="_blank"
           rel="noreferrer"
         >
@@ -2317,7 +2317,7 @@ function Whitelist({
         iptables+ipset: служба добавляет IP в свои временные sets и блокирует их
         на портах <code>block_tcp_ports</code>.{" "}
         <a
-          href="https://github.com/it-nsk/antiddos#iptables-ipset-blocking-setup"
+          href="https://github.com/it-nsk/logban#iptables-ipset-blocking-setup"
           target="_blank"
           rel="noreferrer"
         >
@@ -2330,7 +2330,7 @@ function Whitelist({
         CAPTCHA: <code>CAP_NET_ADMIN</code> не используется; нужны checker и
         подключение <code>auth_request</code> в Nginx.{" "}
         <a
-          href="https://github.com/it-nsk/antiddos#soft-block-captcha-setup"
+          href="https://github.com/it-nsk/logban#soft-block-captcha-setup"
           target="_blank"
           rel="noreferrer"
         >
@@ -2381,7 +2381,7 @@ function Whitelist({
     if (
       confirmRealBlocks &&
       !window.confirm(
-        "Включить реальные блокировки? После сохранения и перезапуска AntiDDoS будет блокировать IP в firewall. Продолжить?",
+        "Включить реальные блокировки? После сохранения и перезапуска LogBan будет блокировать IP в firewall. Продолжить?",
       )
     )
       return;
@@ -2667,7 +2667,7 @@ function Whitelist({
                 {formatHelp[sourceDraft.format]}{" "}
                 {sourceDraft.format === "nginx_custom" && (
                   <a
-                    href="https://github.com/it-nsk/antiddos#nginx-custom-log-format"
+                    href="https://github.com/it-nsk/logban#nginx-custom-log-format"
                     target="_blank"
                     rel="noreferrer"
                   >

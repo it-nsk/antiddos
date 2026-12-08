@@ -8,7 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/it-nsk/antiddos/internal/app"
+	"github.com/it-nsk/logban/internal/app"
 )
 
 func main() {

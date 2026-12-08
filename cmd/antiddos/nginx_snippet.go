@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/it-nsk/antiddos/internal/config"
-	"github.com/it-nsk/antiddos/internal/nginxsnippet"
+	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/nginxsnippet"
 )
 
 func nginxSnippetCommand(args []string, out io.Writer) error {
@@ -19,7 +19,7 @@ func nginxSnippetCommand(args []string, out io.Writer) error {
 	write := false
 	f := flag.NewFlagSet("nginx-snippet", flag.ContinueOnError)
 	f.SetOutput(out)
-	f.StringVar(&configFile, "config", configFile, "AntiDDoS configuration file")
+	f.StringVar(&configFile, "config", configFile, "LogBan configuration file")
 	f.StringVar(&siteID, "site", "", "soft-block site ID")
 	f.StringVar(&outputDir, "output", "", "directory used in include instructions and optional file output")
 	f.BoolVar(&write, "write", false, "write preview files without replacing existing files")

@@ -1,5 +1,5 @@
 [Unit]
-Description=AntiDDoS soft-block challenge checker
+Description=LogBan soft-block challenge checker
 After=antiddos.service
 Wants=antiddos.service
 

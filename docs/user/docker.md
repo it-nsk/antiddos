@@ -1,4 +1,4 @@
-# AntiDDoS и Docker
+# LogBan и Docker
 
 В v0.8.23 поддерживаются два варианта размещения. В обоих случаях Nginx
 пишет access/error log в каталог на хосте. Выберите один вариант для LogBan:
@@ -18,8 +18,8 @@
 
 ```sh
 git clone --depth 1 --branch v0.8.23 \
-  https://github.com/it-nsk/antiddos.git antiddos-v0.8.23
-cd antiddos-v0.8.23
+  https://github.com/it-nsk/logban.git logban-v0.8.23
+cd logban-v0.8.23
 ```
 
 ## Вариант 1: LogBan на хосте
@@ -39,7 +39,7 @@ curl -fsS http://127.0.0.1:18080/
 sudo dnf install -y iptables-nft
 ```
 
-Установите AntiDDoS на хосте (если он ещё не установлен) и подключите готовый
+Установите LogBan на хосте (если он ещё не установлен) и подключите готовый
 пример конфигурации:
 
 ```sh

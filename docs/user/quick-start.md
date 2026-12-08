@@ -1,6 +1,6 @@
 # Quick Start: установка и безопасная первая настройка
 
-Инструкция описывает первый запуск AntiDDoS v0.8.23 на чистом Linux-сервере.
+Инструкция описывает первый запуск LogBan v0.8.23 на чистом Linux-сервере.
 Начните с режима наблюдения: он показывает срабатывания правил и не блокирует
 посетителей.
 
@@ -17,7 +17,7 @@
 веб-панели:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/it-nsk/antiddos/v0.8.23/scripts/install.sh \
+curl -fsSL https://raw.githubusercontent.com/it-nsk/logban/v0.8.23/scripts/install.sh \
   -o /tmp/antiddos-install.sh
 sudo bash /tmp/antiddos-install.sh --web --skip-nginx-setup
 ```

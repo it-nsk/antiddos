@@ -14,11 +14,11 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/action"
-	"github.com/it-nsk/antiddos/internal/config"
-	"github.com/it-nsk/antiddos/internal/history"
-	"github.com/it-nsk/antiddos/internal/parser"
-	"github.com/it-nsk/antiddos/internal/storage"
+	"github.com/it-nsk/logban/internal/action"
+	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/history"
+	"github.com/it-nsk/logban/internal/parser"
+	"github.com/it-nsk/logban/internal/storage"
 )
 
 const historyUsage = `Usage:
@@ -100,7 +100,7 @@ func historyRunCommand(ctx context.Context, args []string, out io.Writer) error 
 	var maxInputBytes, maxExpandedBytes, sortMemoryBytes, maxSortBytes, allowMalformed int64
 	f := flag.NewFlagSet("history run", flag.ContinueOnError)
 	f.SetOutput(out)
-	f.StringVar(&configFile, "config", configPath(), "normal AntiDDoS configuration")
+	f.StringVar(&configFile, "config", configPath(), "normal LogBan configuration")
 	f.StringVar(&sourceID, "source", "", "configured logical log source (optional when only one exists)")
 	f.StringVar(&directory, "directory", "", "absolute directory containing archived logs (defaults beside current log with --snapshot-current)")
 	f.StringVar(&nameRegex, "name-regex", "", "Go RE2 expression matched against base filenames (defaults to numeric rotations with --snapshot-current)")

@@ -6,9 +6,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/it-nsk/antiddos/internal/challenge"
-	"github.com/it-nsk/antiddos/internal/config"
-	"github.com/it-nsk/antiddos/internal/hostpattern"
+	"github.com/it-nsk/logban/internal/challenge"
+	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/hostpattern"
 )
 
 type File struct {

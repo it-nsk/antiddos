@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	challengeService "github.com/it-nsk/antiddos/internal/challenge"
+	challengeService "github.com/it-nsk/logban/internal/challenge"
 )
 
 func TestChallengeKeysRotateCommand(t *testing.T) {

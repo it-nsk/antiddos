@@ -1,4 +1,4 @@
-# antiddos
+# LogBan
 
 Linux service that analyzes Nginx access logs, records traffic and detections in SQLite, and can temporarily block client IPs through nftables or iptables+ipset.
 
@@ -28,7 +28,7 @@ Linux service that analyzes Nginx access logs, records traffic and detections in
 1. На удалённом сервере по SSH установить daemon и UI одной командой:
 
 ```shell
-curl -fsSL https://raw.githubusercontent.com/it-nsk/antiddos/dev/scripts/install.sh -o /tmp/antiddos-install.sh && sudo bash /tmp/antiddos-install.sh --web
+curl -fsSL https://raw.githubusercontent.com/it-nsk/logban/dev/scripts/install.sh -o /tmp/antiddos-install.sh && sudo bash /tmp/antiddos-install.sh --web
 ```
 
 Установщик запросит данные регистрации, создаст системные сервисы, попросит
@@ -252,7 +252,7 @@ log_format main '$remote_addr [$time_local] "$request" $status $body_bytes_sent'
    установке проверьте `block_tcp_ports` перед включением. Для настроенного
    вручную systemd-сервиса следуйте подсказке о применении в интерфейсе.
 4. После появления тестового срабатывания проверьте запись в LogBan и
-   `sudo nft list table inet antiddos`. AntiDDoS управляет своей таблицей
+   `sudo nft list table inet antiddos`. LogBan управляет своей таблицей
    `inet antiddos`. Установленная служба уже имеет необходимые права.
 
 Для отключения верните правилу действие **Наблюдение** и сохраните. Один адрес
@@ -269,7 +269,7 @@ log_format main '$remote_addr [$time_local] "$request" $status $body_bytes_sent'
 хоста. Установите зависимости командой `sudo yum install -y iptables ipset`,
 затем установите `"block_mode": "iptables"` и перезапустите службу.
 
-AntiDDoS создаёт только свои sets `antiddos_blocked_ipv4` и
+LogBan создаёт только свои sets `antiddos_blocked_ipv4` и
 `antiddos_blocked_ipv6`; адреса в них имеют TTL. В `INPUT` и `FORWARD` она
 добавляет только правила с комментарием `antiddos-managed`, не очищая чужие
 цепочки, правила или ipset. Перед включением всё равно проверьте реальный IP в
@@ -353,7 +353,7 @@ CAPTCHA требует checker и небольших include-файлов Nginx.
 
 ### Как строка лога становится detection
 
-AntiDDoS не обрабатывает только `GET /`. Каждый parser приводит строку своего
+LogBan не обрабатывает только `GET /`. Каждый parser приводит строку своего
 журнала к одному событию: `timestamp`, `source`, `IP`, нормализованный `path`,
 а при наличии -- `method`, `query`, HTTP status и destination port. Правило
 выбирает эти поля, а не исходный текст лога.
@@ -562,7 +562,7 @@ Nginx access logs (`nginx_combined`, `nginx_custom`), Nginx errors
 (`nginx_error`), OpenSSH authentication logs (`syslog_sshd`), and kernel/UFW
 netfilter records (`netfilter_log`). If an Nginx access directive does not name a
 format, Nginx uses `combined`. For a custom format, copy its complete `log_format`
-directive into the matching source's `log_format` setting. AntiDDoS does not read
+directive into the matching source's `log_format` setting. LogBan does not read
 or modify `nginx.conf`.
 
 </details>
@@ -699,7 +699,7 @@ Outside `hybrid`, the global mode overrides the stored rule actions without dele
 
 `block_tcp_ports` limits blocking to TCP destination ports, for example `[80, 443]`. If omitted or empty, the address is blocked on all protocols and ports. For Docker traffic, the `forward` rule sees the container-side port after destination NAT. Blocking is server-wide, not limited to one Nginx site. Behind a proxy, make sure Nginx records the real client IP before enabling enforcement.
 
-The systemd unit grants `CAP_NET_ADMIN` (Linux permission to manage host networking) to the launcher. `iptables` additionally needs `CAP_NET_RAW` because its ipset matcher resolves a set through a raw IPv4 socket. `launch` retains only the capabilities required by the effective backend and drops both for observe/soft-block mode. On systemd before v229 (including stock CentOS 7), the installer selects a hardened legacy unit running as root because those releases cannot pass ambient capabilities to the unprivileged daemon; it keeps group `antiddos` so the web-control socket remains available to the local web service. AntiDDoS creates its own `inet antiddos` table and does not flush other nftables tables; the iptables backend uses only its named ipsets and tagged rules. A firewall action selected by one site's log blocks the client IP on the configured server ports, not only on that virtual host.
+The systemd unit grants `CAP_NET_ADMIN` (Linux permission to manage host networking) to the launcher. `iptables` additionally needs `CAP_NET_RAW` because its ipset matcher resolves a set through a raw IPv4 socket. `launch` retains only the capabilities required by the effective backend and drops both for observe/soft-block mode. On systemd before v229 (including stock CentOS 7), the installer selects a hardened legacy unit running as root because those releases cannot pass ambient capabilities to the unprivileged daemon; it keeps group `antiddos` so the web-control socket remains available to the local web service. LogBan creates its own `inet antiddos` table and does not flush other nftables tables; the iptables backend uses only its named ipsets and tagged rules. A firewall action selected by one site's log blocks the client IP on the configured server ports, not only on that virtual host.
 
 <details>
 <summary>Monitor, unblock, and service commands</summary>
@@ -733,7 +733,7 @@ sudo systemctl restart antiddos
 
 После того как источник и правила уже настроены, исторический анализ не требует
 изменения конфига и не требует остановки сервисов. Нужны только три известных
-значения: имя источника из AntiDDoS, каталог с архивами и шаблон имён файлов.
+значения: имя источника из LogBan, каталог с архивами и шаблон имён файлов.
 
 Сначала посмотрите имя источника. В выводе будет строка вида
 `web_access: /var/log/nginx/site_access.log`; в команду ниже подставляется
@@ -1003,7 +1003,7 @@ The daemon runs as the `antiddos` system user. Its main paths are:
 | Web users and sessions | `/var/lib/antiddos-web/users.sqlite` |
 | Optional web unit | `antiddos-web.service` |
 
-SQLite contains `traffic_samples`, `detections`, and `active_blocks`. Traffic is aggregated into 15-second buckets and flushed every 15 seconds. Detection rows are written when thresholds are reached. For firewall modes, the managed AntiDDoS set/ipset is reconciled with SQLite at startup and in the background once a minute; firewall state is authoritative. The admin UI button or `sudo antiddos blocks reconcile` also restores detected SQLite-only bans into the managed firewall. Saving a whitelist in the UI immediately removes matching active bans from both places; other configuration changes still require a daemon restart.
+SQLite contains `traffic_samples`, `detections`, and `active_blocks`. Traffic is aggregated into 15-second buckets and flushed every 15 seconds. Detection rows are written when thresholds are reached. For firewall modes, the managed LogBan set/ipset is reconciled with SQLite at startup and in the background once a minute; firewall state is authoritative. The admin UI button or `sudo antiddos blocks reconcile` also restores detected SQLite-only bans into the managed firewall. Saving a whitelist in the UI immediately removes matching active bans from both places; other configuration changes still require a daemon restart.
 
 To run the isolated real-firewall verification locally:
 
@@ -1051,7 +1051,7 @@ sudo bash /tmp/antiddos-install.sh --version v0.3.0
 Для обновления до нового тега достаточно запустить installer с номером тега:
 
 ```shell
-curl -fsSL https://raw.githubusercontent.com/it-nsk/antiddos/vX.Y.Z/scripts/install.sh \
+curl -fsSL https://raw.githubusercontent.com/it-nsk/logban/vX.Y.Z/scripts/install.sh \
   -o /tmp/antiddos-install.sh
 sudo bash /tmp/antiddos-install.sh --version vX.Y.Z
 ```

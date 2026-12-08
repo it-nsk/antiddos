@@ -17,8 +17,8 @@ import (
 	"time"
 
 	altcha "github.com/altcha-org/altcha-lib-go/v2"
-	"github.com/it-nsk/antiddos/internal/hostpattern"
-	"github.com/it-nsk/antiddos/internal/softfeed"
+	"github.com/it-nsk/logban/internal/hostpattern"
+	"github.com/it-nsk/logban/internal/softfeed"
 )
 
 const (

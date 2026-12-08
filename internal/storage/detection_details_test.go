@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/engine"
-	"github.com/it-nsk/antiddos/internal/request"
+	"github.com/it-nsk/logban/internal/engine"
+	"github.com/it-nsk/logban/internal/request"
 	_ "github.com/mattn/go-sqlite3"
 )
 

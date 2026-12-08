@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/request"
+	"github.com/it-nsk/logban/internal/request"
 )
 
 const (

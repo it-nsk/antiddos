@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/it-nsk/antiddos/internal/hostpattern"
+	"github.com/it-nsk/logban/internal/hostpattern"
 )
 
 const DefaultPath = "/etc/antiddos/config.json"

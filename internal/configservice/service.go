@@ -16,10 +16,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/blockpolicy"
-	"github.com/it-nsk/antiddos/internal/config"
-	"github.com/it-nsk/antiddos/internal/hostpattern"
-	"github.com/it-nsk/antiddos/internal/parser"
+	"github.com/it-nsk/logban/internal/blockpolicy"
+	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/hostpattern"
+	"github.com/it-nsk/logban/internal/parser"
 	"golang.org/x/sys/unix"
 )
 
