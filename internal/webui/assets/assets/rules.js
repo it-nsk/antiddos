@@ -330,10 +330,7 @@ function initRules(samples, sourceList) {
   }
 
   function renderCaptchaCommands(id) {
-    const variableID = id.replace(/[_-]/g, c => '_' + c.charCodeAt(0).toString(16));
     const site = configState.config.soft_block?.sites?.[id];
-    const logSource = site?.log_sources?.[0] || id;
-    const path = configState.config.sources.find(item => item.id === logSource)?.path || '';
     const hasWildcard = site?.hosts?.some(host => host.startsWith('*.'));
     const snippet = '/etc/nginx/snippets/antiddos-' + id + (hasWildcard ? '-subdomains' : '');
     const escapedHost = (site?.hosts?.find(host => !host.startsWith('*.')) || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -385,7 +382,10 @@ function initRules(samples, sourceList) {
       } else if (current) current.lines.push(line);
     }
     if (current) blocks.push(current);
-    container.replaceChildren(...blocks.map(block => {
+    const manualNotice = document.createElement('div');
+    manualNotice.className = 'alert alert-info mb-2';
+    manualNotice.textContent = 'Автоматическое изменение конфигурации Nginx временно отключено. Сгенерируйте snippets и выполните указанные ручные шаги после проверки конфигурации.';
+    container.replaceChildren(manualNotice, ...blocks.map(block => {
       const card = document.createElement('div');
       card.className = 'border rounded p-2 mb-2 bg-body';
       const title = document.createElement('div');
@@ -408,36 +408,6 @@ function initRules(samples, sourceList) {
       card.prepend(title);
       return card;
     }));
-    if (site && /^[A-Za-z0-9_-]{1,64}$/.test(id)) {
-      const automatic = document.createElement('div');
-      automatic.className = 'border rounded p-2 mb-2';
-      const note = document.createElement('p');
-      note.textContent = 'Скопируйте команду в терминал сервера. Она сохранит резервные копии, подключит CAPTCHA и проверит Nginx. При ошибке проверки файлы восстановятся. После успешной проверки сервисы перезапустятся. При ошибке пришлите её текст в поддержку.';
-      const command = document.createElement('pre');
-      command.style.whiteSpace = 'pre-wrap';
-      command.style.overflowWrap = 'anywhere';
-      const rule = configState.config.engine?.rules?.find(item => item.action === 'soft_block' && item.log_source === logSource);
-      command.textContent = 'sudo python3 /usr/local/libexec/antiddos/nginx-setup.py --connect-site ' + id + ' --snippets ' + snippet + ' --apply && sudo nginx -t && sudo systemctl restart nginx antiddos antiddos-challenge';
-      const copy = document.createElement('button');
-      copy.type = 'button';
-      copy.className = 'btn btn-sm btn-outline-secondary';
-      copy.textContent = 'Скопировать команду подключения';
-      copy.addEventListener('click', async () => {
-        try {
-          await navigator.clipboard.writeText(command.textContent);
-          copy.textContent = 'Скопировано';
-        } catch {
-          copy.textContent = 'Выделите команду и скопируйте вручную';
-        }
-      });
-      const manual = document.createElement('details');
-      const summary = document.createElement('summary');
-      summary.textContent = 'Ручное подключение для администратора';
-      manual.append(summary, ...container.childNodes);
-      container.append(manual);
-      automatic.append(note, command, copy);
-      container.prepend(automatic);
-    }
   }
 
   function updateActionFields() {

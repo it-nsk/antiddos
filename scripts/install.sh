@@ -37,6 +37,10 @@ install_web=0
 install_soft_block=0
 auto_captcha=0
 captcha_prepared=0
+# Keep CAPTCHA Nginx editing disabled while the manual integration workflow is
+# being reviewed. The provisioner and helper are still installed below so the
+# feature can be re-enabled without restoring or redesigning the code.
+auto_nginx_captcha=0
 disable_soft_block=0
 confirm_nginx_detached=0
 migrate_from_nftables=0
@@ -1002,7 +1006,7 @@ if [[ ! -s "$config_path" ]]; then
     fail "${config_path} is empty; refusing to start with a broken preserved configuration. Restore it from a backup, then rerun the installer"
 fi
 
-if ((auto_captcha && !skip_nginx_setup)) && [[ -f "${build_dir}/discover-nginx-domains.py" ]] &&
+if ((auto_nginx_captcha && auto_captcha && !skip_nginx_setup)) && [[ -f "${build_dir}/discover-nginx-domains.py" ]] &&
     command -v nginx >/dev/null && systemctl is-active --quiet nginx.service; then
     provisioner="${build_dir}/discover-nginx-domains.py"
     if grep -Fq -- '--provision-captcha' "$provisioner"; then
@@ -1021,7 +1025,7 @@ if ((install_soft_block)) && [[ -f "${build_dir}/discover-nginx-domains.py" ]]; 
     install -o root -g root -m 0644 "${build_dir}/discover-nginx-domains.py" /usr/local/libexec/antiddos/nginx-setup.py
 fi
 
-if ((install_soft_block && start_service && !captcha_prepared && !skip_nginx_setup)) && [[ -f "${build_dir}/discover-nginx-domains.py" ]] &&
+if ((auto_nginx_captcha && install_soft_block && start_service && !captcha_prepared && !skip_nginx_setup)) && [[ -f "${build_dir}/discover-nginx-domains.py" ]] &&
     command -v nginx >/dev/null && systemctl is-active --quiet nginx.service &&
     python3 - "$config_path" <<'PYTHON'
 import json, sys
