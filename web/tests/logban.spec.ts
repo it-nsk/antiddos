@@ -118,6 +118,21 @@ test('custom block duration edit and preset switch are sent explicitly',async({p
  await page.locator('#rule-save').click();
  await expect.poll(()=>putBody?.rules?.homepage?.block_duration).toBe('3h');
 });
+test('new progressive rule sends the visible default repeat maximum',async({page})=>{
+ let putBody:any;
+ await page.route('**/api/config/rules',async route=>{
+  putBody=route.request().postDataJSON();
+  await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({config:{revision:'test'},daemon:{}})});
+ });
+ await login(page);await page.goto('/#rules');
+ await page.locator('#rule-add').click();
+ await page.locator('#rule-id').fill('progressive-default');
+ await page.locator('#rule-action').selectOption('nftables');
+ await page.locator('#rule-repeat-enabled').check();
+ page.once('dialog',dialog=>dialog.accept());
+ await page.locator('#rule-save').click();
+ await expect.poll(()=>putBody?.add_rules?.[0]?.repeat_block_max_duration).toBe('24h');
+});
 test('allowlist persists and a stale revision is rejected',async({page})=>{
  await login(page);await page.goto('/#allowlist');
  await expect(page.locator('#allow-addresses')).toBeVisible();
