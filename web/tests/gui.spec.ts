@@ -212,6 +212,29 @@ test('live multi-source traffic, rule matching, graphs and pagination',async({pa
  await page.screenshot({path:`${artifact}/live-dashboard.png`,fullPage:true});
 });
 
+test('traffic legend excludes SSH and netfilter sources but journal keeps them',async({page})=>{
+ await page.route('**/api/config',async route=>{
+  const response=await route.fetch();const body=await response.json();
+  body.config.sources.push(
+   {id:'sshd',path:'/tmp/sshd.log',format:'syslog_sshd'},
+   {id:'firewall',path:'/tmp/firewall.log',format:'netfilter_log'},
+   {id:'errors',path:'/tmp/errors.log',format:'nginx_error'});
+  await route.fulfill({response,json:body});
+ });
+ await page.route('**/api/dashboard**',async route=>{
+  const response=await route.fetch();const body=await response.json();
+  body.source_points=[{source_id:'main',points:[{time:Math.floor(Date.now()/1000),requests:1,bytes:100}]}];
+  await route.fulfill({response,json:body});
+ });
+ await login(page);await page.goto('/#logs');
+ await expect(page.locator('#log-source option[value="sshd"]')).toHaveCount(1);
+ await expect(page.locator('#log-source option[value="firewall"]')).toHaveCount(1);
+ await expect(page.locator('#log-source option[value="main"]')).toHaveCount(1);
+ await expect(page.locator('#log-traffic-legend')).not.toContainText('sshd');
+ await expect(page.locator('#log-traffic-legend')).not.toContainText('firewall');
+ await expect(page.locator('#log-traffic-legend')).toContainText('main');
+});
+
 test('active block source and expiry are visible without touching the firewall',async({page})=>{
  test.setTimeout(40000);
  const fixture=JSON.parse(readFileSync(fixturePath,'utf8'));
