@@ -550,9 +550,11 @@ function initRules(samples, sourceList) {
       if (['enabled', 'blockDuration', 'captchaTTL', 'repeatBlockMultiplier', 'repeatBlockMaxDuration'].includes(field)) continue;
       rule[field] = get(field).value.trim();
     }
-    rule.blockDuration = durationDirty.block ? (get('block-duration').value === 'custom' ? get('block-duration-custom').value.trim() : get('block-duration').value) : (original?.blockDuration || '');
+    const visibleBlock = get('block-duration').value === 'custom' ? get('block-duration-custom').value.trim() : get('block-duration').value;
+    rule.blockDuration = durationDirty.block || !original ? visibleBlock : (original.blockDuration || '');
     rule.repeatBlockMultiplier = get('repeat-enabled').checked ? Number(get('repeat-multiplier').value) : 1;
-    rule.repeatBlockMaxDuration = durationDirty.repeat ? (get('repeat-max-duration').value === 'custom' ? get('repeat-max-custom').value.trim() : get('repeat-max-duration').value) : (original?.repeatBlockMaxDuration || '');
+    const visibleRepeatMax = get('repeat-max-duration').value === 'custom' ? get('repeat-max-custom').value.trim() : get('repeat-max-duration').value;
+    rule.repeatBlockMaxDuration = durationDirty.repeat || !original ? visibleRepeatMax : (original.repeatBlockMaxDuration || '');
     if (rule.repeatBlockMultiplier === 1) rule.repeatBlockMaxDuration = '';
     if (rule.blockDuration && rule.blockDuration !== 'permanent' && !/^(?=.*\d)(?:\d+(?:ns|us|µs|ms|s|m|h))+$/i.test(rule.blockDuration)) {
       get('block-duration-custom').setCustomValidity('Укажите длительность, например 90s, 15m или 2h30m.');
@@ -562,7 +564,7 @@ function initRules(samples, sourceList) {
       get('repeat-max-custom').setCustomValidity('Укажите положительный максимальный срок, например 2h или 24h.');
     }
     if (rule.repeatBlockMultiplier > 1) validateIPSetDuration(rule.repeatBlockMaxDuration, get('repeat-max-custom'));
-    rule.captchaTTL = durationDirty.ttl ? get('captcha-ttl').value : (original?.captchaTTL || configState.config.soft_block?.cookie_ttl || '');
+    rule.captchaTTL = durationDirty.ttl || !original ? get('captcha-ttl').value : (original.captchaTTL || configState.config.soft_block?.cookie_ttl || '');
     rule.enabled = get('enabled').checked;
     rule.threshold = Number(rule.threshold);
     if (!rule.id || /\s/.test(rule.id)) get('id').setCustomValidity('Введите имя правила без пробелов.');
