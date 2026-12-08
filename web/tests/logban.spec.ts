@@ -133,6 +133,24 @@ test('new progressive rule sends the visible default repeat maximum',async({page
  await page.locator('#rule-save').click();
  await expect.poll(()=>putBody?.add_rules?.[0]?.repeat_block_max_duration).toBe('24h');
 });
+test('traffic legend excludes SSH and netfilter sources but journal keeps them',async({page})=>{
+ await page.route('**/api/config',async route=>{
+  const response=await route.fetch();const body=await response.json();
+  body.config.sources.push({id:'sshd',path:'/tmp/sshd.log',format:'syslog_sshd'},{id:'firewall',path:'/tmp/firewall.log',format:'netfilter_log'});
+  await route.fulfill({response,json:body});
+ });
+ await page.route('**/api/dashboard**',async route=>{
+  const response=await route.fetch();const body=await response.json();
+  body.source_points=[{source_id:'main',points:[{time:Math.floor(Date.now()/1000),requests:1,bytes:100}]}];
+  await route.fulfill({response,json:body});
+ });
+ await login(page);await page.goto('/#logs');
+ await expect(page.locator('#log-source option[value="sshd"]')).toHaveCount(1);
+ await expect(page.locator('#log-source option[value="firewall"]')).toHaveCount(1);
+ await expect(page.locator('#log-traffic-legend')).not.toContainText('sshd');
+ await expect(page.locator('#log-traffic-legend')).not.toContainText('firewall');
+ await expect(page.locator('#log-traffic-legend')).toContainText('main');
+});
 test('allowlist persists and a stale revision is rejected',async({page})=>{
  await login(page);await page.goto('/#allowlist');
  await expect(page.locator('#allow-addresses')).toBeVisible();
