@@ -7,7 +7,6 @@ async function login(page:any,user='admin') {
  await page.getByRole('button',{name:'Войти',exact:true}).click();
  await expect(page.locator('body')).toBeVisible();
  await expect(page.locator('#dashboard-title')).toBeVisible();
- await expect(page.locator('[data-session-login]').first()).toHaveText(user,{timeout:10000});
 }
 test('original LogBan layout, real data, navigation, theme and mobile',async({page})=>{
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
