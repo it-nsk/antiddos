@@ -21,7 +21,7 @@ health-check.
 
 - **Срок блокировки (`block_duration`)** — как долго IP остаётся в soft-block
   после срабатывания правила. По умолчанию `5m`; допустимо от `1m` до `60m`,
-  целое число минут. В v0.8.22 для CAPTCHA его меняют вручную в
+  целое число минут. В v0.8.23 для CAPTCHA его меняют вручную в
   `/etc/antiddos/config.json` (верхнеуровневое поле `block_duration`) и
   применяют перезапуском daemon.
 - **Срок допуска (`soft_block.cookie_ttl`)** — как долго браузер после
@@ -251,7 +251,7 @@ sudo systemctl restart antiddos
 ```sh
 # Укажите фактический каталог, показанный командой nginx-snippet
 sudo rm -r /etc/nginx/snippets/antiddos-main
-# Выполните из checkout релиза v0.8.22 после отключения всех сайтов
+# Выполните из checkout релиза v0.8.23 после отключения всех сайтов
 sudo bash scripts/install.sh --disable-soft-block --confirm-nginx-detached
 ```
 

@@ -4,7 +4,7 @@ Linux service that analyzes Nginx access logs, records traffic and detections in
 
 ## Документация пользователя
 
-Инструкции для установки и повседневной настройки вынесены в [руководство пользователя](docs/user/README.md). Начните с [Quick Start для v0.8.22](docs/user/quick-start.md), затем выберите нужную тему:
+Инструкции для установки и повседневной настройки вынесены в [руководство пользователя](docs/user/README.md). Начните с [Quick Start для v0.8.23](docs/user/quick-start.md), затем выберите нужную тему:
 
 - [Настройка CAPTCHA и soft-block](docs/user/captcha.md) — настройка через панель или CLI и подключение Nginx.
 - [Источники и правила](docs/user/rules.md) — настройка обнаружения и режим наблюдения.
@@ -201,12 +201,12 @@ Compose запускает `antiddos run` напрямую. Пути внутр�
 ```shell
 sudo install -d -m 0755 /srv/logban/nginx-logs
 cd examples/docker-nginx-host
-sudo docker compose --profile container-logban build --build-arg LOGBAN_VERSION=v0.8.22 logban
+sudo docker compose --profile container-logban build --build-arg LOGBAN_VERSION=v0.8.23 logban
 sudo docker compose --profile container-logban up -d --wait
 ```
 
 В `Dockerfile.logban` по умолчанию задан более старый тег `v0.8.15`; для
-установки именно v0.8.22 передайте build argument, как в команде выше. Подробные
+установки именно v0.8.23 передайте build argument, как в команде выше. Подробные
 шаги и второй вариант размещения описаны в [руководстве пользователя](docs/user/docker.md).
 
 Для проверки отправьте 10 запросов к `/` за 5 секунд и запрос к отсутствующему

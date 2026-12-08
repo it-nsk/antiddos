@@ -1,6 +1,6 @@
 # AntiDDoS и Docker
 
-В v0.8.22 поддерживаются два варианта размещения. В обоих случаях Nginx
+В v0.8.23 поддерживаются два варианта размещения. В обоих случаях Nginx
 пишет access/error log в каталог на хосте. Выберите один вариант для LogBan:
 
 1. **LogBan на хосте, Nginx в Docker.** Daemon работает как systemd-служба и
@@ -17,9 +17,9 @@
 и Docker Compose plugin:
 
 ```sh
-git clone --depth 1 --branch v0.8.22 \
-  https://github.com/it-nsk/antiddos.git antiddos-v0.8.22
-cd antiddos-v0.8.22
+git clone --depth 1 --branch v0.8.23 \
+  https://github.com/it-nsk/antiddos.git antiddos-v0.8.23
+cd antiddos-v0.8.23
 ```
 
 ## Вариант 1: LogBan на хосте
@@ -78,7 +78,7 @@ sudo journalctl -u antiddos.service -n 50 --no-pager
 cd examples/docker-nginx-host
 sudo install -d -m 0755 /srv/logban/nginx-logs
 sudo docker compose --profile container-logban build \
-  --build-arg LOGBAN_VERSION=v0.8.22 logban
+  --build-arg LOGBAN_VERSION=v0.8.23 logban
 sudo docker compose --profile container-logban up -d --wait
 ```
 
@@ -99,7 +99,7 @@ sudo docker compose --profile container-logban down
 ```
 
 В Dockerfile по умолчанию указан более старый примерный тег. Команда `build`
-выше явно фиксирует образ на v0.8.22; повторяйте её после изменения тега.
+выше явно фиксирует образ на v0.8.23; повторяйте её после изменения тега.
 Конфигурация контейнера —
 [`logban.container.json`](../../examples/docker-nginx-host/logban.container.json).
 Пути в ней являются путями **внутри** контейнера (`/logs/nginx/...`), а не

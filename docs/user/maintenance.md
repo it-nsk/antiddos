@@ -11,7 +11,7 @@ sudo systemctl status antiddos --no-pager
 sudo journalctl -u antiddos.service -n 100 --no-pager
 ```
 
-При изменении через UI ориентируйтесь на верхнее уведомление панели. В v0.8.22
+При изменении через UI ориентируйтесь на верхнее уведомление панели. В v0.8.23
 она проверяет, нужен ли restart и доступно ли автоматическое применение:
 
 - **Настройки применены** — служба подтвердила изменение, дополнительная
@@ -32,14 +32,14 @@ sudo -u antiddos /usr/local/bin/antiddos monitor --once --limit 50
 `antiddos`, доступ к каталогу и ротацию файла. Для Docker-путей используйте
 [отдельную инструкцию](docker.md).
 
-## Обновление до v0.8.22
+## Обновление до v0.8.23
 
 Сохраните конфигурацию и запускайте установщик с тегом релиза. Повторный запуск
 не должен заменять существующий `/etc/antiddos/config.json`:
 
 ```sh
-sudo cp -a /etc/antiddos/config.json /etc/antiddos/config.json.before-v0.8.22
-curl -fsSL https://raw.githubusercontent.com/it-nsk/antiddos/v0.8.22/scripts/install.sh \
+sudo cp -a /etc/antiddos/config.json /etc/antiddos/config.json.before-v0.8.23
+curl -fsSL https://raw.githubusercontent.com/it-nsk/antiddos/v0.8.23/scripts/install.sh \
   -o /tmp/antiddos-install.sh
 sudo bash /tmp/antiddos-install.sh --web --skip-nginx-setup
 ```
