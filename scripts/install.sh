@@ -14,7 +14,7 @@ readonly web_group="antiddos-web"
 readonly binary_path="/usr/local/bin/antiddos"
 readonly config_dir="/etc/antiddos"
 readonly config_path="${config_dir}/config.json"
-readonly registration_profile_path="${config_dir}/registration.json"
+readonly registration_url="https://logban.itnsk.org/api/v1/registration"
 readonly environment_path="/etc/default/antiddos"
 readonly unit_path="/etc/systemd/system/${service_name}"
 readonly legacy_unit_name="antiddos-legacy.service"
@@ -50,13 +50,8 @@ web_admin_created=0
 web_admin_missing=0
 web_origin=""
 registration_preview_only=0
-registration_requested=1
-registration_preview_status="not collected"
-registration_file_saved=0
-registration_email=""
-registration_domain=""
-registration_ip=""
-registration_transfer_consent=0
+registration_result="SKIP"
+registration_status="Skipped (--no-start)."
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 checkout_dir="$(dirname -- "$script_dir")"
 
@@ -73,7 +68,7 @@ Options:
   --no-start       Install files without enabling or starting the service
   --skip-nginx-setup  Install CAPTCHA components without applying Nginx configuration
   --web            Install the localhost web UI and create the initial admin
-  --registration-preview  Show the registration questions and final summary without installing anything
+  --registration-preview  Preview registration without installing or sending data
   --soft-block     Install the checker explicitly (also included by supported Quick Start installs)
   --disable-soft-block  Stop and remove the challenge checker unit
   --confirm-nginx-detached  Confirm all generated Nginx includes were removed and Nginx was reloaded
@@ -134,13 +129,10 @@ print_install_summary() {
             summary_row WAIT '1;33' 'CAPTCHA' 'Start deferred (--no-start)'
         fi
     fi
-    if ((registration_file_saved)); then
-        summary_row LOCAL '1;33' 'Registration' 'Saved locally. No registration request sent.'
-    elif [[ -f "$registration_profile_path" && ! -L "$registration_profile_path" ]]; then
-        summary_row LOCAL '1;33' 'Registration' 'Existing local profile kept. No registration request sent.'
-    else
-        summary_row SKIP '1;33' 'Registration' "$registration_preview_status"
-    fi
+    case "$registration_result" in
+        OK) summary_row OK '1;32' 'Registration' "$registration_status" ;;
+        *) summary_row "$registration_result" '1;33' 'Registration' "$registration_status" ;;
+    esac
     printf '\n  Configuration:   %s\n' "$config_path"
 
     help="$("$binary_path" --help 2>/dev/null || true)"
@@ -386,18 +378,6 @@ wait_for_service() {
     service_start_failed "$unit" "the process did not confirm readiness"
 }
 
-mask_email() {
-    local value="$1"
-    local local_part domain
-    if [[ "$value" == *@* ]]; then
-        local_part="${value%@*}"
-        domain="${value#*@}"
-        printf '%s***@%s' "${local_part:0:1}" "$domain"
-    else
-        printf '***'
-    fi
-}
-
 json_escape() {
     local value="$1"
     value="${value//\\/\\\\}"
@@ -412,140 +392,98 @@ valid_email() {
     [[ "$1" =~ $email_pattern ]]
 }
 
-valid_domain() {
-    local domain_pattern='^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?[.])+[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$'
-    [[ "$1" =~ $domain_pattern ]]
-}
+detect_registration_domain() {
+    local discovery="$1" active_log="$2" inventory_json="$3"
 
-valid_ipv4() {
-    local value="$1"
-    local -a octets
-    local octet
-
-    [[ "$value" =~ ^([0-9]{1,3}[.]){3}[0-9]{1,3}$ ]] || return 1
-    IFS=. read -r -a octets <<<"$value"
-    for octet in "${octets[@]}"; do
-        ((10#$octet <= 255)) || return 1
-    done
-}
-
-collect_registration_preview() {
-    local suggested_domain=""
-    local suggested_ip=""
-    local transfer_answer=""
-
-    if ! { [[ -t 0 ]] && [[ -t 1 ]]; }; then
-        registration_preview_status="skipped (non-interactive installation)"
-        return
+    [[ -r "$config_path" ]] && command -v python3 >/dev/null || return 0
+    if [[ -z "$inventory_json" ]]; then
+        [[ -f "$discovery" ]] && command -v nginx >/dev/null || return 0
+        inventory_json="$(python3 "$discovery" --with-logs 2>/dev/null)" || return 0
     fi
 
-    if command -v hostname >/dev/null 2>&1; then
-        suggested_domain="$(hostname -f 2>/dev/null || true)"
-        [[ "$suggested_domain" == "(none)" ]] && suggested_domain=""
-        suggested_ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
-    fi
+    python3 - "$config_path" "$active_log" 3<<<"$inventory_json" <<'PYTHON'
+import json
+import os
+import re
+import sys
 
+with os.fdopen(3) as inventory_file:
+    domains = json.load(inventory_file)["domains"]
+
+config_path, active_log = sys.argv[1:]
+if active_log:
+    paths = [active_log]
+else:
+    with open(config_path, encoding="utf-8") as config_file:
+        config = json.load(config_file)
+    paths = [config.get("log_file")]
+    for source in (config.get("log_sources") or {}).values():
+        if isinstance(source, str):
+            paths.append(source)
+        elif (source.get("format") or "nginx_combined").startswith("nginx_"):
+            paths.extend([source.get("path"), *(source.get("paths") or [])])
+
+configured_paths = {os.path.realpath(path) for path in paths if path}
+label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+hostname = re.compile(rf"(?:{label}\.)+{label}")
+matches = {
+    host for host, logs in domains.items()
+    if len(host) <= 253 and hostname.fullmatch(host) and not host.rsplit(".", 1)[-1].isdigit()
+    and any(os.path.realpath(log) in configured_paths for log in logs)
+}
+if len(matches) == 1:
+    print(matches.pop())
+PYTHON
+}
+
+register_installation() {
+    local email domain consent payload status
+
+    registration_status="Skipped (non-interactive installation)."
+    [[ -t 0 && -t 1 ]] || return 0
+    registration_status="Skipped by operator."
     echo
-    echo "Cabinet registration preview"
-    if ((registration_preview_only)); then
-        echo "  The data is collected only for this screen: it is not saved or sent anywhere."
-    else
-        echo "  The data will be saved locally after installation; it is not sent anywhere."
-    fi
-    echo "  Enter a domain name only (for example, example.com), not the local UI URL."
-    echo "  The IP suggestion is a local interface address and may be private behind NAT."
+    echo "LogBan registration"
     while :; do
-        read -r -p "  Client email (leave blank to skip): " registration_email
-        if [[ -z "$registration_email" ]]; then
-            registration_preview_status="skipped by operator"
-            return
+        read -r -p "  Email (leave blank to skip): " email || return 0
+        [[ -n "$email" ]] || return 0
+        if [[ ${#email} -le 254 ]] && valid_email "$email"; then
+            break
         fi
-        valid_email "$registration_email" && break
         echo "  Enter a valid email address, for example admin@example.com."
     done
 
-    while :; do
-        read -r -p "  Server domain, without http:// or port [${suggested_domain:-not detected}]: " registration_domain
-        registration_domain="${registration_domain:-$suggested_domain}"
-        valid_domain "$registration_domain" && break
-        echo "  Enter a public domain name with a dot, for example example.com."
-    done
-
-    while :; do
-        read -r -p "  Server IPv4 [local address: ${suggested_ip:-not detected}]: " registration_ip
-        registration_ip="${registration_ip:-$suggested_ip}"
-        valid_ipv4 "$registration_ip" && break
-        echo "  Enter a valid IPv4 address, for example 203.0.113.10."
-    done
-    read -r -p "  Allow a future update to send these details to the cabinet? [y/N]: " transfer_answer
-    case "$transfer_answer" in
-        y|Y|yes|YES|Yes)
-            registration_transfer_consent=1
-            ;;
+    domain="$(detect_registration_domain "$@" 2>/dev/null)" || domain=""
+    echo "  Domain: ${domain:-not detected}"
+    echo "  logban.itnsk.org receives your email, any detected domain, and the IP of this connection."
+    if ((registration_preview_only)); then
+        echo "  Preview complete. No data was sent."
+        return 0
+    fi
+    read -r -p "  Register this installation? [y/N]: " consent || return 0
+    case "${consent,,}" in
+        y|yes) ;;
+        *) return 0 ;;
     esac
-    registration_preview_status="collected locally only; nothing was sent"
-}
 
-save_registration_profile() {
-    local temporary created_at
-
-    ((registration_requested)) || return 0
-    # An empty email intentionally skips optional registration.  Be explicit
-    # about success: a bare `return` would preserve the failed test status and
-    # make the top-level installer exit under `set -e` after step 3.
-    [[ -n "$registration_email" ]] || return 0
-    [[ ! -L "$registration_profile_path" ]] || fail "refusing symlink registration profile path"
-    if [[ -e "$registration_profile_path" && ! -f "$registration_profile_path" ]]; then
-        fail "registration profile path is not a regular file: ${registration_profile_path}"
+    if [[ -n "$domain" ]]; then
+        printf -v payload '{"email":"%s","domain":"%s"}' "$(json_escape "$email")" "$domain"
+    else
+        printf -v payload '{"email":"%s"}' "$(json_escape "$email")"
     fi
 
-    temporary="$(mktemp "${registration_profile_path}.XXXXXX")"
-    created_at="$(date -u +%FT%TZ)"
-    printf '{\n  "schema_version": 1,\n  "status": "pending_local",\n  "transfer_consent": %s,\n  "saved_at": "%s",\n  "email": "%s",\n  "domain": "%s",\n  "declared_ip": "%s"\n}\n' \
-        "$([[ "$registration_transfer_consent" -eq 1 ]] && echo true || echo false)" \
-        "$created_at" \
-        "$(json_escape "$registration_email")" \
-        "$(json_escape "$registration_domain")" \
-        "$(json_escape "$registration_ip")" >"$temporary"
-    chown root:root "$temporary"
-    chmod 0600 "$temporary"
-    mv -f "$temporary" "$registration_profile_path"
-    registration_file_saved=1
-    registration_preview_status="data received and saved locally; nothing was sent"
-}
-
-print_registration_preview() {
-    ((registration_requested)) || return
-
-    echo "Cabinet registration"
-    echo "  Status: ${registration_preview_status}"
-    if [[ -n "$registration_email" ]]; then
-        echo "  Email:  $(mask_email "$registration_email")"
-        echo "  Domain: ${registration_domain:-not provided}"
-        echo "  IP:     ${registration_ip:-not provided}"
-        if ((registration_file_saved)); then
-            echo "  Saved:  ${registration_profile_path}"
-            if ((registration_transfer_consent)); then
-                echo "  Future transfer: allowed when a later installer supports registration"
-            else
-                echo "  Future transfer: not allowed"
-            fi
-        elif ((registration_preview_only)); then
-            if ((registration_transfer_consent)); then
-                echo "  Future transfer: selected for preview only; nothing was saved"
-            else
-                echo "  Future transfer: not selected"
-            fi
-        fi
-        if [[ "$registration_domain" == "localhost" ]]; then
-            echo "  Warning: localhost is local to this server; enter its public domain for registration."
-        elif [[ "$registration_domain" == *"://"* || "$registration_domain" == */* || "$registration_domain" == *:* ]]; then
-            echo "  Warning: domain must be a hostname only; do not enter a URL, path, or port."
-        fi
-        if [[ "$registration_ip" == 10.* || "$registration_ip" == 127.* || "$registration_ip" == 192.168.* || "$registration_ip" == 172.1[6-9].* || "$registration_ip" == 172.2[0-9].* || "$registration_ip" == 172.3[0-1].* || "$registration_ip" == "::1" ]]; then
-            echo "  Warning: this is a local or private IP; enter the server's public IP for registration."
-        fi
+    if ! status="$(printf '%s' "$payload" | curl --disable --silent --show-error \
+        --connect-timeout 5 --max-time 10 --output /dev/null --write-out '%{http_code}' \
+        --header 'Content-Type: application/json' --data-binary @- "$registration_url")"; then
+        registration_result="WARN"
+        registration_status="Registration request failed."
+        return 0
     fi
+    case "$status" in
+        201) registration_result="OK"; registration_status="Registration complete." ;;
+        409) registration_result="WARN"; registration_status="This email is already registered." ;;
+        *) registration_result="WARN"; registration_status="Registration failed (HTTP $status)." ;;
+    esac
 }
 
 while (($# > 0)); do
@@ -613,10 +551,7 @@ while (($# > 0)); do
 done
 
 if ((registration_preview_only)); then
-    collect_registration_preview
-    echo
-    echo "Registration preview complete"
-    print_registration_preview
+    register_installation "${script_dir}/discover-nginx-domains.py" "$log_file_override" ""
     exit 0
 fi
 
@@ -790,10 +725,6 @@ fi
 if ((install_web)); then
     [[ -f "${build_dir}/antiddos-web.service" ]] || fail "release has no web UI; install a release containing the web feature"
 fi
-if ((registration_requested)); then
-    collect_registration_preview
-fi
-
 if ((migrate_from_nftables)); then
     echo "      Stopping ${service_name} for offline nftables migration"
     systemctl stop "$service_name"
@@ -882,8 +813,6 @@ fi
 
 install -o root -g root -m 0644 "${build_dir}/config.security.example.json" "${config_dir}/config.security.example.json"
 
-save_registration_profile
-
 if ((install_web)); then
     if ! getent group "$web_group" >/dev/null; then
         groupadd --system "$web_group"
@@ -939,6 +868,7 @@ if [[ -n "$configured_log" ]]; then
     done
 fi
 
+inventory=""
 if [[ -e "$config_path" || -L "$config_path" ]]; then
     if [[ -z "$configured_log" && -f /etc/almalinux-release && -d /var/log/nginx && -s "$config_path" ]]; then
         grant_nginx_logs_from_json "$config_path" config
@@ -955,7 +885,6 @@ else
         config_source="the manually configured log"
     else
         discovery="${build_dir}/discover-nginx-domains.py"
-        inventory=""
         if [[ -f "$discovery" ]] && command -v python3 >/dev/null && command -v nginx >/dev/null; then
             echo "      Detecting Nginx logs"
             if inventory="$(python3 "$discovery" --with-logs)"; then
@@ -1306,4 +1235,5 @@ fi
 wait_for_service "$service_name" "$startup_since" "service started"
 echo
 echo "[7/7] Installation verified"
+register_installation "${build_dir}/discover-nginx-domains.py" "$configured_log" "$inventory"
 print_install_summary
