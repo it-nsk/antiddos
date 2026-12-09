@@ -1,9 +1,9 @@
 #!/bin/sh
-# Create an isolated Nginx access log and AntiDDoS config for local smoke tests.
-# It never reads or writes /var/log/nginx or /etc/antiddos.
+# Create an isolated Nginx access log and LogBan config for local smoke tests.
+# It never reads or writes /var/log/nginx or /etc/logban.
 set -eu
 
-test_dir=${1:-"$(mktemp -d /tmp/antiddos-logban-smoke.XXXXXX)"}
+test_dir=${1:-"$(mktemp -d /tmp/logban-logban-smoke.XXXXXX)"}
 case "$test_dir" in
   /tmp/*) ;;
   *) echo "Refusing output outside /tmp: $test_dir" >&2; exit 2 ;;
@@ -25,7 +25,7 @@ timestamp=$(LC_ALL=C date -u '+%d/%b/%Y:%H:%M:%S +0000')
 : > "$log_file"
 i=0
 while [ "$i" -lt "$request_count" ]; do
-  printf '%s - - [%s] "GET %s HTTP/1.1" 200 123 "-" "antiddos-test"\n' "$test_ip" "$timestamp" "$test_uri" >> "$log_file"
+  printf '%s - - [%s] "GET %s HTTP/1.1" 200 123 "-" "logban-test"\n' "$test_ip" "$timestamp" "$test_uri" >> "$log_file"
   i=$((i + 1))
 done
 
@@ -41,4 +41,4 @@ cat > "$config_file" <<EOF
 EOF
 
 printf 'Test log: %s\nTest config: %s\n' "$log_file" "$config_file"
-printf 'Safe dry-run: antiddos run --config %s --from-start\n' "$config_file"
+printf 'Safe dry-run: logban run --config %s --from-start\n' "$config_file"

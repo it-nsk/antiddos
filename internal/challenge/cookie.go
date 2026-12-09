@@ -18,9 +18,11 @@ import (
 )
 
 const (
-	PassCookieName    = "__Host-antiddos_pass"
-	SessionCookieName = "__Host-antiddos_challenge"
-	MaxCookieBytes    = 4096
+	PassCookieName          = "__Host-logban_pass"
+	SessionCookieName       = "__Host-logban_challenge"
+	LegacyPassCookieName    = "__Host-antiddos_pass"
+	LegacySessionCookieName = "__Host-antiddos_challenge"
+	MaxCookieBytes          = 4096
 )
 
 type Key struct {

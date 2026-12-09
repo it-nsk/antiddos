@@ -5,9 +5,9 @@ set -Eeuo pipefail
 # use 127.0.0.1, so the generated block affects loopback traffic only.
 
 duration_seconds="${1:-21600}"
-config_file=/etc/antiddos/config.json
-binary=/usr/local/bin/antiddos
-service=antiddos
+config_file=/etc/logban/config.json
+binary=/usr/local/bin/logban
+service=logban
 test_ip=127.0.0.1
 burst_interval=70
 request_count=8
@@ -24,7 +24,7 @@ command -v nft >/dev/null || fail "nft is required"
 command -v journalctl >/dev/null || fail "journalctl is required"
 [[ -x "$binary" ]] || fail "binary not found: $binary"
 [[ -r "$config_file" ]] || fail "cannot read $config_file"
-systemctl is-active --quiet "$service" || fail "antiddos service is not active"
+systemctl is-active --quiet "$service" || fail "logban service is not active"
 
 jq -e '
   .block_mode == "nftables" and
@@ -34,12 +34,12 @@ jq -e '
   any(.engine.rules[]; .id == "homepage" and .path_regex == "^/$" and .window == "5s" and .threshold == 5 and .group_by == "ip")
 ' "$config_file" >/dev/null || fail "expected nftables mode, 1m duration, port 443, empty whitelist, and homepage ip rule (5 requests / 5s)"
 
-nft list table inet antiddos >/dev/null 2>&1 || fail "AntiDDoS nftables table is missing"
-systemctl show "$service" -p MainPID --value | grep -Eq '^[1-9][0-9]*$' || fail "antiddos has no MainPID"
+nft list table inet logban >/dev/null 2>&1 || fail "LogBan nftables table is missing"
+systemctl show "$service" -p MainPID --value | grep -Eq '^[1-9][0-9]*$' || fail "logban has no MainPID"
 
 effective_log=$(jq -r '.log_file' "$config_file")
-if [[ -r /etc/default/antiddos ]]; then
-  log_override=$(sed -n 's/^[[:space:]]*ANTIDDOS_LOG_FILE[[:space:]]*=[[:space:]]*//p' /etc/default/antiddos | tail -n 1)
+if [[ -r /etc/default/logban ]]; then
+  log_override=$(sed -n 's/^[[:space:]]*LOGBAN_LOG_FILE[[:space:]]*=[[:space:]]*//p' /etc/default/logban | tail -n 1)
   log_override=${log_override#\"}
   log_override=${log_override%\"}
   [[ -z "$log_override" ]] || effective_log=$log_override
@@ -49,7 +49,7 @@ fi
 started_epoch=$(date +%s)
 started_iso=$(date --iso-8601=seconds)
 ended_epoch=$((started_epoch + duration_seconds))
-out_dir="/var/log/antiddos/soak-$(date +%Y%m%d-%H%M%S)"
+out_dir="/var/log/logban/soak-$(date +%Y%m%d-%H%M%S)"
 install -d -m 0750 "$out_dir"
 printf 'timestamp,pid,rss_kb,hwm_kb,cpu_percent\n' >"$out_dir/resources.csv"
 printf 'timestamp,request,http_code\n' >"$out_dir/requests.csv"
@@ -137,7 +137,7 @@ sleep 2
 "$binary" monitor --once --limit 1000 >"$out_dir/final-monitor.txt" 2>&1 || true
 
 {
-  printf 'AntiDDoS six-hour soak summary\nStarted: %s\nFinished: %s\nDuration seconds: %s\nNginx log: %s\n' "$started_iso" "$(date --iso-8601=seconds)" "$duration_seconds" "$effective_log"
+  printf 'LogBan six-hour soak summary\nStarted: %s\nFinished: %s\nDuration seconds: %s\nNginx log: %s\n' "$started_iso" "$(date --iso-8601=seconds)" "$duration_seconds" "$effective_log"
   printf '\nResource samples (RSS and per-second process CPU):\n'
   awk -F, 'NR > 1 {n++; rss += $3; if ($3 > maxrss) maxrss = $3; if ($4 > maxhwm) maxhwm = $4; cpu += $5; if ($5 > maxcpu) maxcpu = $5} END {if (n) printf "samples=%d avg_rss_kb=%.0f peak_rss_kb=%d peak_hwm_kb=%d avg_cpu_percent=%.2f peak_cpu_percent=%.2f\n", n, rss/n, maxrss, maxhwm, cpu/n, maxcpu; else print "no resource samples"}' "$out_dir/resources.csv"
   printf '\nTest request results (HTTP code counts):\n'

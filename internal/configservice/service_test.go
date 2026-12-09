@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/config"
+	"github.com/it-nsk/logban/internal/config"
 )
 
 const fixture = `{"log_sources":{"one":{"path":"/tmp/one.log","format":"nginx_custom","log_format":"$remote_addr [$time_local] $request $status $body_bytes_sent $antiddos_response_origin"},"two":"/tmp/two.log"},"database_path":"/tmp/stats.sqlite","block_mode":"dry_run","block_duration":"1m","engine":{"ignore_ips":[],"rules":[{"id":"home","log_source":"one","path_regex":"^/$","window":"5s","threshold":5,"group_by":"ip","ignore_ips":["192.0.2.1"]},{"id":"login","log_source":"two","path_regex":"^/login$","window":"10s","threshold":3,"group_by":"ip"}]}}`

@@ -12,19 +12,24 @@ import (
 	"strings"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/hostpattern"
-	"github.com/it-nsk/antiddos/internal/softfeed"
+	"github.com/it-nsk/logban/internal/hostpattern"
+	"github.com/it-nsk/logban/internal/softfeed"
 )
 
 //go:embed assets/*.js
 var assets embed.FS
 
+const (
+	RoutePrefix       = "/__logban"
+	LegacyRoutePrefix = "/__antiddos"
+)
+
 var challengePage = template.Must(template.New("challenge").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Verify your browser</title>
 <style>html,body{min-height:100%;margin:0}body{min-height:100vh;box-sizing:border-box;background:#f4f6fa;color:#24324a;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:grid;place-items:center;padding:24px}main{box-sizing:border-box;width:min(100%,520px);padding:36px 40px;background:#fff;border:1px solid #e1e6ee;border-radius:12px;box-shadow:0 14px 40px #20324a12;text-align:center}h1{margin:0 0 12px;font-size:26px}p{line-height:1.6;color:#66758c}form{display:grid;justify-items:center;gap:18px}altcha-widget{display:block;max-width:100%}button{border:1px solid #3866df;border-radius:6px;background:#3866df;color:#fff;padding:10px 22px;font:inherit;cursor:pointer}button:hover{background:#2857cf}#challenge-error{min-height:1.5em;color:#b43e39;margin:0}</style>
-<script type="module" src="/__antiddos/assets/altcha.min.js" defer></script><script type="module" src="/__antiddos/assets/challenge.js" defer></script></head>
+<script type="module" src="{{.Prefix}}/assets/altcha.min.js" defer></script><script type="module" src="{{.Prefix}}/assets/challenge.js" defer></script></head>
 <body><main><h1>Verify your browser</h1><p>This site is checking that your browser can complete a small proof of work.</p>
-<form id="challenge-form" method="post" action="/__antiddos/verify"><input type="hidden" name="task_id" value="{{.TaskID}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<form id="challenge-form" method="post" action="{{.Prefix}}/verify"><input type="hidden" name="task_id" value="{{.TaskID}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <altcha-widget auto="onload" minDuration="100" challenge="{{.Challenge}}"></altcha-widget><button type="submit">Continue</button><p id="challenge-error" role="alert" aria-live="polite"></p></form>
 <noscript><p>JavaScript is required for browser verification.</p></noscript></main></body></html>`))
 
@@ -37,16 +42,20 @@ func boundedCheckHandler(handler http.Handler) http.Handler {
 
 func (service *Service) PublicHandler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /__antiddos/challenge", service.serveChallenge)
-	mux.HandleFunc("POST /__antiddos/verify", service.serveVerify)
+	for _, prefix := range []string{RoutePrefix, LegacyRoutePrefix} {
+		mux.HandleFunc("GET "+prefix+"/challenge", service.serveChallenge)
+		mux.HandleFunc("POST "+prefix+"/verify", service.serveVerify)
+		mux.HandleFunc("GET "+prefix+"/assets/altcha.min.js", service.serveAsset)
+		mux.HandleFunc("GET "+prefix+"/assets/challenge.js", service.serveChallengeAsset)
+	}
+	mux.Handle("/__logban_check", boundedCheckHandler(http.HandlerFunc(service.serveCheck)))
 	mux.Handle("/__antiddos_check", boundedCheckHandler(http.HandlerFunc(service.serveCheck)))
-	mux.HandleFunc("GET /__antiddos/assets/altcha.min.js", service.serveAsset)
-	mux.HandleFunc("GET /__antiddos/assets/challenge.js", service.serveChallengeAsset)
 	return mux
 }
 
 func (service *Service) CheckHandler() http.Handler {
 	mux := http.NewServeMux()
+	mux.Handle("/__logban_check", boundedCheckHandler(http.HandlerFunc(service.serveCheck)))
 	mux.Handle("/__antiddos_check", boundedCheckHandler(http.HandlerFunc(service.serveCheck)))
 	return mux
 }
@@ -58,7 +67,7 @@ func (service *Service) serveCheck(w http.ResponseWriter, r *http.Request) {
 		checkResponse(w, http.StatusForbidden, "integration_error", "unexpected_credentials_or_body")
 		return
 	}
-	method := r.Header.Get("X-AntiDDoS-Method")
+	method := headerValue(r, "X-LogBan-Method", "X-AntiDDoS-Method")
 	if method == "" {
 		method = r.Method
 	}
@@ -84,7 +93,7 @@ func (service *Service) serveCheck(w http.ResponseWriter, r *http.Request) {
 		checkResponse(w, http.StatusForbidden, "integration_error", "invalid_metadata")
 		return
 	}
-	if strings.HasPrefix(returnURL, "/__antiddos/") || returnURL == "/__antiddos_check" {
+	if strings.HasPrefix(returnURL, RoutePrefix+"/") || strings.HasPrefix(returnURL, LegacyRoutePrefix+"/") || returnURL == "/__logban_check" || returnURL == "/__antiddos_check" {
 		checkResponse(w, http.StatusNoContent, "service", "service_route")
 		return
 	}
@@ -100,7 +109,7 @@ func (service *Service) serveCheck(w http.ResponseWriter, r *http.Request) {
 	pass := ""
 	passCount := 0
 	for _, cookie := range r.Cookies() {
-		if cookie.Name == PassCookieName {
+		if cookie.Name == PassCookieName || cookie.Name == LegacyPassCookieName {
 			pass, passCount = cookie.Value, passCount+1
 		}
 	}
@@ -113,6 +122,8 @@ func (service *Service) serveCheck(w http.ResponseWriter, r *http.Request) {
 }
 
 func checkResponse(w http.ResponseWriter, status int, decision, reason string) {
+	w.Header().Set("X-LogBan-Decision", decision)
+	w.Header().Set("X-LogBan-Reason", reason)
 	w.Header().Set("X-AntiDDoS-Decision", decision)
 	w.Header().Set("X-AntiDDoS-Reason", reason)
 	w.WriteHeader(status)
@@ -134,7 +145,7 @@ func (service *Service) serveChallenge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session := ""
-	if cookie, err := r.Cookie(SessionCookieName); err == nil && validSession(cookie.Value) {
+	if cookie, err := browserCookie(r, SessionCookieName, LegacySessionCookieName); err == nil && validSession(cookie.Value) {
 		session = cookie.Value
 	} else {
 		session, err = service.NewSession()
@@ -145,11 +156,11 @@ func (service *Service) serveChallenge(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: SessionCookieName, Value: session, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(TaskTTL.Seconds())})
 	}
 	task, err := service.CreateTask(host, ip, session, returnURL, time.Now())
-	explicitStatus := r.Header.Get("X-AntiDDoS-Challenge-Status") == "1"
+	explicitStatus := headerValue(r, "X-LogBan-Challenge-Status", "X-AntiDDoS-Challenge-Status") == "1"
 	if err != nil {
 		if explicitStatus {
 			service.recordMetric(siteID, metricFailOpen)
-			w.Header().Set("X-AntiDDoS-Reason", "challenge_task_unavailable")
+			setHeaderDual(w, "Reason", "challenge_task_unavailable")
 		}
 		if !explicitStatus && (strings.Contains(err.Error(), "rate limit") || strings.Contains(err.Error(), "capacity") || strings.Contains(err.Error(), "too many active")) {
 			w.Header().Set("Retry-After", "60")
@@ -173,7 +184,11 @@ func (service *Service) serveChallenge(w http.ResponseWriter, r *http.Request) {
 	if explicitStatus {
 		w.WriteHeader(http.StatusTooManyRequests)
 	}
-	if err := challengePage.Execute(w, struct{ TaskID, CSRF, Challenge string }{task.ID, task.CSRF, string(challengeJSON)}); err != nil {
+	prefix := RoutePrefix
+	if strings.HasPrefix(r.URL.Path, LegacyRoutePrefix+"/") {
+		prefix = LegacyRoutePrefix
+	}
+	if err := challengePage.Execute(w, struct{ Prefix, TaskID, CSRF, Challenge string }{prefix, task.ID, task.CSRF, string(challengeJSON)}); err != nil {
 		return
 	}
 }
@@ -215,7 +230,7 @@ func (service *Service) serveVerify(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	sessionCookie, err := r.Cookie(SessionCookieName)
+	sessionCookie, err := browserCookie(r, SessionCookieName, LegacySessionCookieName)
 	if err != nil || !validSession(sessionCookie.Value) {
 		http.Error(w, "browser session expired; reload the challenge", http.StatusBadRequest)
 		return
@@ -273,10 +288,10 @@ func (service *Service) serveAsset(w http.ResponseWriter, r *http.Request) {
 }
 
 func (service *Service) trustedMetadata(r *http.Request) (host, authority, scheme string, ip netip.Addr, returnURL, siteID string, err error) {
-	host = r.Header.Get("X-AntiDDoS-Host")
-	authority = r.Header.Get("X-AntiDDoS-Authority")
-	scheme = r.Header.Get("X-AntiDDoS-Scheme")
-	rawIP := r.Header.Get("X-AntiDDoS-IP")
+	host = headerValue(r, "X-LogBan-Host", "X-AntiDDoS-Host")
+	authority = headerValue(r, "X-LogBan-Authority", "X-AntiDDoS-Authority")
+	scheme = headerValue(r, "X-LogBan-Scheme", "X-AntiDDoS-Scheme")
+	rawIP := headerValue(r, "X-LogBan-IP", "X-AntiDDoS-IP")
 	authorityHost, authorityOK := parseAuthority(authority)
 	if !validHost(host) || !authorityOK || authorityHost != host || (scheme != "https" && scheme != "http") || !verifyOrigin(scheme, authority, scheme+"://"+authority) {
 		err = fmt.Errorf("invalid trusted host or scheme")
@@ -288,7 +303,7 @@ func (service *Service) trustedMetadata(r *http.Request) (host, authority, schem
 		return
 	}
 	ip = ip.Unmap()
-	rawReturn := r.Header.Get("X-AntiDDoS-URI")
+	rawReturn := headerValue(r, "X-LogBan-URI", "X-AntiDDoS-URI")
 	returnURL, err = ValidateReturnURL(rawReturn)
 	if err != nil {
 		return
@@ -313,11 +328,30 @@ func (service *Service) trustedMetadata(r *http.Request) (host, authority, schem
 		err = errHostNotConfigured
 		return
 	}
-	if requested := r.Header.Get("X-AntiDDoS-Site"); requested != "" && requested != siteID {
+	if requested := headerValue(r, "X-LogBan-Site", "X-AntiDDoS-Site"); requested != "" && requested != siteID {
 		err = errHostNotConfigured
 		return
 	}
 	return
+}
+
+func headerValue(r *http.Request, primary, legacy string) string {
+	if value := r.Header.Get(primary); value != "" {
+		return value
+	}
+	return r.Header.Get(legacy)
+}
+
+func browserCookie(r *http.Request, primary, legacy string) (*http.Cookie, error) {
+	if cookie, err := r.Cookie(primary); err == nil {
+		return cookie, nil
+	}
+	return r.Cookie(legacy)
+}
+
+func setHeaderDual(w http.ResponseWriter, suffix, value string) {
+	w.Header().Set("X-LogBan-"+suffix, value)
+	w.Header().Set("X-AntiDDoS-"+suffix, value)
 }
 
 func setNoStore(w http.ResponseWriter) {

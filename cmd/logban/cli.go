@@ -19,40 +19,40 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/it-nsk/antiddos/internal/action"
-	"github.com/it-nsk/antiddos/internal/app"
-	"github.com/it-nsk/antiddos/internal/blockpolicy"
-	challengeService "github.com/it-nsk/antiddos/internal/challenge"
-	"github.com/it-nsk/antiddos/internal/challengeadmin"
-	"github.com/it-nsk/antiddos/internal/config"
-	"github.com/it-nsk/antiddos/internal/control"
-	"github.com/it-nsk/antiddos/internal/metrics"
-	"github.com/it-nsk/antiddos/internal/softfeed"
-	"github.com/it-nsk/antiddos/internal/storage"
-	"github.com/it-nsk/antiddos/internal/webcontrol"
+	"github.com/it-nsk/logban/internal/action"
+	"github.com/it-nsk/logban/internal/app"
+	"github.com/it-nsk/logban/internal/blockpolicy"
+	challengeService "github.com/it-nsk/logban/internal/challenge"
+	"github.com/it-nsk/logban/internal/challengeadmin"
+	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/control"
+	"github.com/it-nsk/logban/internal/metrics"
+	"github.com/it-nsk/logban/internal/softfeed"
+	"github.com/it-nsk/logban/internal/storage"
+	"github.com/it-nsk/logban/internal/webcontrol"
 )
 
 const usage = `Usage:
-  antiddos run [OPTIONS]       run the analyzer directly
-  antiddos monitor [OPTIONS]   show traffic, detections, and active blocks
-  antiddos install-summary [OPTIONS] show configured log sources and rules
-  antiddos history run         analyze archives with configured rules
-  antiddos web [OPTIONS]       serve the local web interface
-  antiddos challenge [OPTIONS] run the isolated soft-block checker
-  antiddos challenge-keys rotate [OPTIONS] rotate checker signing keys
-  antiddos nginx-snippet [OPTIONS] preview Nginx soft-block include files
-  antiddos log-sources [OPTIONS] check discovered Nginx logs and emit log_sources
-  antiddos soft-block COMMAND manage soft-block prerequisites and rollback config
-  antiddos user COMMAND        manage web users (add/list/password/delete)
-  antiddos unblock IP          remove one IP from the firewall block set
-  antiddos blocks reconcile    reconcile SQLite from managed firewall sets
+  logban run [OPTIONS]       run the analyzer directly
+  logban monitor [OPTIONS]   show traffic, detections, and active blocks
+  logban install-summary [OPTIONS] show configured log sources and rules
+  logban history run         analyze archives with configured rules
+  logban web [OPTIONS]       serve the local web interface
+  logban challenge [OPTIONS] run the isolated soft-block checker
+  logban challenge-keys rotate [OPTIONS] rotate checker signing keys
+  logban nginx-snippet [OPTIONS] preview Nginx soft-block include files
+  logban log-sources [OPTIONS] check discovered Nginx logs and emit log_sources
+  logban soft-block COMMAND manage soft-block prerequisites and rollback config
+  logban user COMMAND        manage web users (add/list/password/delete)
+  logban unblock IP          remove one IP from the firewall block set
+  logban blocks reconcile    reconcile SQLite from managed firewall sets
 
-The systemd service reads /etc/antiddos/config.json. Values from
-/etc/default/antiddos can override its paths:
-  ANTIDDOS_LOG_FILE=/var/log/nginx/access.log
+The systemd service reads /etc/logban/config.json. Values from
+/etc/default/logban can override its paths:
+  LOGBAN_LOG_FILE=/var/log/nginx/access.log
 
 Monitor continuously until Ctrl+C:
-  antiddos monitor
+  logban monitor
 `
 
 func execute(ctx context.Context, args []string, logger *slog.Logger) error {
@@ -96,7 +96,7 @@ func executeCommand(ctx context.Context, args []string, logger *slog.Logger, out
 	case "blocks":
 		err = blocks(ctx, args[1:], out)
 	default:
-		err = fmt.Errorf("unknown command %q; use antiddos --help", args[0])
+		err = fmt.Errorf("unknown command %q; use logban --help", args[0])
 	}
 	if errors.Is(err, flag.ErrHelp) {
 		return nil
@@ -106,7 +106,7 @@ func executeCommand(ctx context.Context, args []string, logger *slog.Logger, out
 
 func blocks(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) != 1 || args[0] != "reconcile" {
-		return fmt.Errorf("usage: antiddos blocks reconcile")
+		return fmt.Errorf("usage: logban blocks reconcile")
 	}
 	if err := control.RequestReconcile(ctx, control.DefaultSocketPath); err != nil {
 		return err
@@ -144,7 +144,7 @@ func launch(ctx context.Context, args []string, logger *slog.Logger) error {
 		}
 		binary, err := os.Executable()
 		if err != nil {
-			return fmt.Errorf("locate antiddos executable: %w", err)
+			return fmt.Errorf("locate logban executable: %w", err)
 		}
 		childArgs := setprivDropArgs(setpriv, []string{"net_admin", "net_raw"})
 		childArgs = append(childArgs, "--", binary, "run")
@@ -175,7 +175,7 @@ func launch(ctx context.Context, args []string, logger *slog.Logger) error {
 		}
 		binary, err := os.Executable()
 		if err != nil {
-			return fmt.Errorf("locate antiddos executable: %w", err)
+			return fmt.Errorf("locate logban executable: %w", err)
 		}
 		childArgs := setprivDropArgs(setpriv, []string{"net_raw"})
 		childArgs = append(childArgs, "--", binary, "run")
@@ -198,7 +198,7 @@ func launch(ctx context.Context, args []string, logger *slog.Logger) error {
 func setprivDropArgs(setpriv string, capabilities []string) []string {
 	drops := "-" + strings.Join(capabilities, ",-")
 	args := []string{setpriv, "--no-new-privs", "--inh-caps=" + drops}
-	if os.Getenv("ANTIDDOS_LEGACY_SYSTEMD") == "1" {
+	if envValue("LOGBAN_LEGACY_SYSTEMD", "ANTIDDOS_LEGACY_SYSTEMD") == "1" {
 		return append(args, "--bounding-set="+drops)
 	}
 	return append(args, "--ambient-caps="+drops)
@@ -206,7 +206,7 @@ func setprivDropArgs(setpriv string, capabilities []string) []string {
 
 func unblock(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) != 1 {
-		return fmt.Errorf("usage: antiddos unblock IP")
+		return fmt.Errorf("usage: logban unblock IP")
 	}
 	ip, err := netip.ParseAddr(args[0])
 	if err != nil {
@@ -256,8 +256,8 @@ func challengeCommand(ctx context.Context, args []string, logger *slog.Logger, o
 	checkSocket := challengeService.DefaultCheckSocketPath
 	adminSocket := challengeService.DefaultAdminSocketPath
 	metricsPath := challengeService.DefaultMetricsPath
-	checkGroup := "antiddos-check"
-	adminGroup := "antiddos-challenge-read"
+	checkGroup := "logban-check"
+	adminGroup := "logban-challenge-read"
 	f := flag.NewFlagSet("challenge", flag.ContinueOnError)
 	f.SetOutput(out)
 	f.StringVar(&credentialPath, "credential-file", credentialPath, "systemd LoadCredential file containing provider and cookie keys")
@@ -301,7 +301,7 @@ type runOptions struct {
 func parseRunFlags(args []string, out io.Writer) (runOptions, error) {
 	o := runOptions{
 		Config:  configPath(),
-		LogFile: os.Getenv("ANTIDDOS_LOG_FILE"),
+		LogFile: envValue("LOGBAN_LOG_FILE", "ANTIDDOS_LOG_FILE"),
 	}
 	f := flag.NewFlagSet("run", flag.ContinueOnError)
 	f.SetOutput(out)
@@ -466,7 +466,7 @@ func printBlocks(out io.Writer, rows []storage.BlockRow, now time.Time) error {
 }
 
 func monitorConfig(o monitorOptions) (config.Config, error) {
-	logFile, err := monitorLogFileOverride(o.Config, os.Getenv("ANTIDDOS_LOG_FILE"), "/etc/default/antiddos")
+	logFile, err := monitorLogFileOverride(o.Config, envValue("LOGBAN_LOG_FILE", "ANTIDDOS_LOG_FILE"), "/etc/default/logban")
 	if err != nil {
 		return config.Config{}, err
 	}
@@ -503,7 +503,7 @@ func parseLogFileOverride(contents string) string {
 			continue
 		}
 		key, item, ok := strings.Cut(line, "=")
-		if !ok || strings.TrimSpace(key) != "ANTIDDOS_LOG_FILE" {
+		if !ok || (strings.TrimSpace(key) != "LOGBAN_LOG_FILE" && strings.TrimSpace(key) != "ANTIDDOS_LOG_FILE") {
 			continue
 		}
 		item = strings.TrimSpace(item)
@@ -516,10 +516,22 @@ func parseLogFileOverride(contents string) string {
 }
 
 func configPath() string {
-	if path := os.Getenv("ANTIDDOS_CONFIG"); path != "" {
+	if path := envValue("LOGBAN_CONFIG", "ANTIDDOS_CONFIG"); path != "" {
 		return path
 	}
+	if _, err := os.Stat(config.DefaultPath); errors.Is(err, os.ErrNotExist) {
+		if _, legacyErr := os.Stat(config.LegacyPath); legacyErr == nil {
+			return config.LegacyPath
+		}
+	}
 	return config.DefaultPath
+}
+
+func envValue(primary, legacy string) string {
+	if value := os.Getenv(primary); value != "" {
+		return value
+	}
+	return os.Getenv(legacy)
 }
 
 func clearTerminal(out io.Writer) {

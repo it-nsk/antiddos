@@ -13,10 +13,10 @@ import (
 	"os"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/action"
+	"github.com/it-nsk/logban/internal/action"
 )
 
-const DefaultSocketPath = "/run/antiddos/control.sock"
+const DefaultSocketPath = "/run/logban/control.sock"
 
 type Unblocker interface {
 	Unblock(context.Context, netip.Addr) action.Result
@@ -158,14 +158,14 @@ func RequestUnblock(ctx context.Context, path string, ip netip.Addr) (action.Res
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
 	body, _ := json.Marshal(unblockRequest{IP: ip.Unmap().String()})
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://antiddos/v1/unblock", bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://logban/v1/unblock", bytes.NewReader(body))
 	if err != nil {
 		return action.Result{}, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	response, err := client.Do(request)
 	if err != nil {
-		return action.Result{}, fmt.Errorf("contact antiddos daemon: %w", err)
+		return action.Result{}, fmt.Errorf("contact logban daemon: %w", err)
 	}
 	defer response.Body.Close()
 	var decoded unblockResponse
@@ -198,13 +198,13 @@ func RequestReconcile(ctx context.Context, path string) error {
 	}}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://antiddos/v1/blocks/reconcile", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://logban/v1/blocks/reconcile", nil)
 	if err != nil {
 		return err
 	}
 	response, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("contact antiddos daemon: %w", err)
+		return fmt.Errorf("contact logban daemon: %w", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	challengeService "github.com/it-nsk/antiddos/internal/challenge"
+	challengeService "github.com/it-nsk/logban/internal/challenge"
 )
 
 func TestChallengeKeysRotateCommand(t *testing.T) {
@@ -23,7 +23,7 @@ func TestChallengeKeysRotateCommand(t *testing.T) {
 	if err := challengeKeysCommand([]string{"rotate", "--file", path}, &out, time.Date(2026, 10, 23, 3, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "restart antiddos-challenge.service") {
+	if !strings.Contains(out.String(), "restart logban-challenge.service") {
 		t.Fatalf("output=%q", out.String())
 	}
 	_, ring, err := challengeService.LoadCredentials(path)

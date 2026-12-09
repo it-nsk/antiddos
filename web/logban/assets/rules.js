@@ -320,7 +320,7 @@ function initRules(samples, sourceList) {
       get('captcha-source-hint').textContent = 'Выберите источник access log.';
       return;
     }
-    if (source.format !== 'nginx_custom' || !source.log_format?.includes('$antiddos_response_origin')) {
+    if (source.format !== 'nginx_custom' || !source.log_format?.includes('$logban_response_origin')) {
       get('captcha-setup').hidden = true;
       get('captcha-source-hint').textContent = 'Источник «' + sourceID + '» имеет формат ' + source.format + '. Выберите источник HTTP access log.';
       return;
@@ -342,12 +342,12 @@ function initRules(samples, sourceList) {
   function renderCaptchaCommands(id) {
     const site = configState.config.soft_block?.sites?.[id];
     const hasWildcard = site?.hosts?.some(host => host.startsWith('*.'));
-    const snippet = '/etc/nginx/snippets/antiddos-' + id + (hasWildcard ? '-subdomains' : '');
+    const snippet = '/etc/nginx/snippets/logban-' + id + (hasWildcard ? '-subdomains' : '');
     const escapedHost = (site?.hosts?.find(host => !host.startsWith('*.')) || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const hostNeedle = escapedHost || 'ВАШ_ДОМЕН';
     const documentText =
       '# 1. Сгенерировать Nginx-файлы для сайта ' + id + '\n' +
-      'sudo /usr/local/bin/antiddos nginx-snippet --config /etc/antiddos/config.json --site ' + id +
+      'sudo /usr/local/bin/logban nginx-snippet --config /etc/logban/config.json --site ' + id +
       ' --output ' + snippet + ' --write\n\n' +
       (hasWildcard ? '# При обновлении существующего сайта замените старые include на новые пути ниже. Старые файлы сохранены для отката.\n\n' : '') +
       '# 2. Открыть главный конфиг Nginx. Внутри http { ... } вставить:\n' +
@@ -374,11 +374,11 @@ function initRules(samples, sourceList) {
       '# Если в выбранном location уже есть auth_request, error_page, satisfy или add_header, остановитесь и проверьте совместимость.\n' +
       '# Сохранение в nano: Ctrl+O, Enter; выход: Ctrl+X.\n\n' +
       '# 7. Добавить всех фактических worker Nginx в группу checker\n' +
-      'ps -eo user:64=,comm=,args= | awk \'$2=="nginx" && /nginx: worker process/ {print $1}\' | sort -u | while IFS= read -r NGINX_WORKER; do [ -n "$NGINX_WORKER" ] && sudo usermod -a -G antiddos-check "$NGINX_WORKER"; done\n\n' +
+      'ps -eo user:64=,comm=,args= | awk \'$2=="nginx" && /nginx: worker process/ {print $1}\' | sort -u | while IFS= read -r NGINX_WORKER; do [ -n "$NGINX_WORKER" ] && sudo usermod -a -G logban-check "$NGINX_WORKER"; done\n\n' +
       '# 8. Проверить Nginx. При ошибке исправить её до перезапуска.\n' +
       'sudo nginx -t\n\n' +
       '# 9. После успешной проверки применить изменения.\n' +
-      'sudo systemctl restart nginx antiddos antiddos-challenge\n\n' +
+      'sudo systemctl restart nginx logban logban-challenge\n\n' +
       '# Подробные замечания и пути сгенерированных файлов:\n' +
       'sudo nano ' + snippet + '/README.txt';
     const container = get('captcha-command');
@@ -437,8 +437,8 @@ function initRules(samples, sourceList) {
       durationDirty.block = true;
     }
     const command = {
-      nftables: 'nft add element inet antiddos blocked { <IP> timeout <срок> }',
-      iptables: 'ipset add antiddos-blocked <IP> timeout <срок>',
+      nftables: 'nft add element inet logban blocked { <IP> timeout <срок> }',
+      iptables: 'ipset add logban-blocked <IP> timeout <срок>',
       soft_block: 'CAPTCHA-проверка через Nginx; cookie TTL: ' + (get('captcha-ttl').value || '30m')
     }[action];
     get('action-command').hidden = !command;

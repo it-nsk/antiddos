@@ -11,10 +11,10 @@ try {
   const page = await context.newPage();
   page.on('console', message => console.log(`console ${message.type()}: ${message.text()}`));
   page.on('response', async response => {
-    if (!response.url().includes('/__antiddos/verify')) return;
+    if (!response.url().includes('/__logban/verify')) return;
     console.log(`verify response status=${response.status()} url=${response.url()}`);
     const headers = await response.allHeaders();
-    console.log(`verify location=${headers.location || ''} pass_cookie=${headers['set-cookie']?.startsWith('__Host-antiddos_pass=') || false}`);
+    console.log(`verify location=${headers.location || ''} pass_cookie=${headers['set-cookie']?.startsWith('__Host-logban_pass=') || false}`);
     if (response.status() < 300 || response.status() >= 400) {
       console.log(`verify body=${(await response.text()).slice(0, 500)}`);
     }
@@ -29,7 +29,7 @@ try {
   await page.waitForURL('https://bgt.my/captcha-demo', { timeout: 15000 });
   console.log(`final url=${page.url()}`);
   const cookies = await context.cookies();
-  const pass = cookies.find(cookie => cookie.name === '__Host-antiddos_pass');
+  const pass = cookies.find(cookie => cookie.name === '__Host-logban_pass');
   if (!pass?.secure || !pass.httpOnly) throw new Error('valid pass cookie was not issued');
   console.log('pass cookie flags: Secure HttpOnly');
 } finally {

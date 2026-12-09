@@ -6,12 +6,12 @@ set -Eeuo pipefail
 [[ ${1:-} == --live && $# -eq 1 ]] || { echo "usage: sudo $0 --live" >&2; exit 2; }
 [[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 2; }
 
-bin=/usr/local/bin/antiddos
-config=/etc/antiddos/config.json
+bin=/usr/local/bin/logban
+config=/etc/logban/config.json
 ip=198.18.0.254
 require() { command -v "$1" >/dev/null || { echo "missing $1" >&2; exit 1; }; }
 for command in "$bin" python3 systemctl; do [[ "$command" == /* ]] && [[ -x "$command" ]] || require "$command"; done
-systemctl is-active --quiet antiddos || { echo "antiddos is not active" >&2; exit 1; }
+systemctl is-active --quiet logban || { echo "logban is not active" >&2; exit 1; }
 [[ -r $config ]] || { echo "missing $config" >&2; exit 1; }
 
 read -r database mode rule action < <(python3 - "$config" <<'PY'
@@ -37,30 +37,30 @@ case "$mode" in
   *) echo "configured mode is not a firewall mode: $mode" >&2; exit 1 ;;
 esac
 
-has_nft() { nft list set inet antiddos blocked_ipv4 2>/dev/null | grep -q "$ip"; }
-has_ipset() { ipset test antiddos_blocked_ipv4 "$ip" >/dev/null 2>&1; }
+has_nft() { nft list set inet logban blocked_ipv4 2>/dev/null | grep -q "$ip"; }
+has_ipset() { ipset test logban_blocked_ipv4 "$ip" >/dev/null 2>&1; }
 has_block() { if $nft; then has_nft; else has_ipset; fi; }
 ready() {
-  [[ -S /run/antiddos/control.sock ]] || return 1
+  [[ -S /run/logban/control.sock ]] || return 1
   if $nft; then
-    nft list set inet antiddos blocked_ipv4 >/dev/null 2>&1
+    nft list set inet logban blocked_ipv4 >/dev/null 2>&1
   else
-    ipset list antiddos_blocked_ipv4 >/dev/null 2>&1
+    ipset list logban_blocked_ipv4 >/dev/null 2>&1
   fi
 }
 for ((attempt=0; attempt<100; attempt++)); do
   ready && break
   sleep 0.2
 done
-ready || { journalctl -u antiddos -n 25 --no-pager; echo 'daemon/firewall not ready' >&2; exit 1; }
+ready || { journalctl -u logban -n 25 --no-pager; echo 'daemon/firewall not ready' >&2; exit 1; }
 db_count() { python3 - "$database" "$ip" <<'PY'
 import sqlite3,sys
 with sqlite3.connect(sys.argv[1]) as db: print(db.execute('select count(*) from active_blocks where ip=?',(sys.argv[2],)).fetchone()[0])
 PY
 }
 cleanup() {
-  $nft && nft delete element inet antiddos blocked_ipv4 "{ $ip }" 2>/dev/null || true
-  $ipset && ipset del antiddos_blocked_ipv4 "$ip" 2>/dev/null || true
+  $nft && nft delete element inet logban blocked_ipv4 "{ $ip }" 2>/dev/null || true
+  $ipset && ipset del logban_blocked_ipv4 "$ip" 2>/dev/null || true
   python3 - "$database" "$ip" <<'PY' 2>/dev/null || true
 import sqlite3,sys
 with sqlite3.connect(sys.argv[1]) as db: db.execute('delete from active_blocks where ip=?',(sys.argv[2],))
@@ -73,12 +73,12 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 # Firewall -> SQLite -> remove external lease.
-$nft && nft add element inet antiddos blocked_ipv4 "{ $ip timeout 120s }"
-$ipset && ipset add antiddos_blocked_ipv4 "$ip" timeout 120
+$nft && nft add element inet logban blocked_ipv4 "{ $ip timeout 120s }"
+$ipset && ipset add logban_blocked_ipv4 "$ip" timeout 120
 "$bin" blocks reconcile
 [[ $(db_count) == 1 ]] || { echo "firewall import failed" >&2; exit 1; }
-$nft && nft delete element inet antiddos blocked_ipv4 "{ $ip }"
-$ipset && ipset del antiddos_blocked_ipv4 "$ip"
+$nft && nft delete element inet logban blocked_ipv4 "{ $ip }"
+$ipset && ipset del logban_blocked_ipv4 "$ip"
 "$bin" blocks reconcile
 [[ $(db_count) == 0 ]] || { echo "external lease was unexpectedly restored" >&2; exit 1; }
 

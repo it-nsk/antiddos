@@ -2,14 +2,14 @@
 set -Eeuo pipefail
 
 command_name="${1:-help}"
-lab_dir=/var/lib/antiddos-two-site-lab
-site_conf=/etc/nginx/conf.d/bgt2-antiddos-lab.conf
-http_conf=/etc/nginx/conf.d/01-antiddos-bgt2-lab.conf
-unit_file=/etc/systemd/system/antiddos-lab-upstream.service
+lab_dir=/var/lib/logban-two-site-lab
+site_conf=/etc/nginx/conf.d/bgt2-logban-lab.conf
+http_conf=/etc/nginx/conf.d/01-logban-bgt2-lab.conf
+unit_file=/etc/systemd/system/logban-lab-upstream.service
 cert_file="$lab_dir/bgt2.crt"
 key_file="$lab_dir/bgt2.key"
 content_dir="$lab_dir/www"
-host_line='127.0.0.1 bgt2.test # antiddos-two-site-lab'
+host_line='127.0.0.1 bgt2.test # logban-two-site-lab'
 
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 require_root() { ((EUID == 0)) || fail "run through sudo"; }
@@ -46,9 +46,9 @@ server {
 EOF
 }
 write_attached_site() {
-    [[ -f /etc/nginx/snippets/antiddos-bgt2/server-context.conf ]] || fail "generate bgt2 snippets first"
-    [[ -f /etc/nginx/snippets/antiddos-bgt2/proxy-location.conf ]] || fail "bgt2 proxy snippet is missing"
-    [[ -f /etc/nginx/snippets/antiddos-bgt2/http-site.conf ]] || fail "bgt2 http snippet is missing"
+    [[ -f /etc/nginx/snippets/logban-bgt2/server-context.conf ]] || fail "generate bgt2 snippets first"
+    [[ -f /etc/nginx/snippets/logban-bgt2/proxy-location.conf ]] || fail "bgt2 proxy snippet is missing"
+    [[ -f /etc/nginx/snippets/logban-bgt2/http-site.conf ]] || fail "bgt2 http snippet is missing"
     cat >"$site_conf" <<EOF
 # managed by scripts/two-site-lab.sh
 server {
@@ -61,10 +61,10 @@ server {
     server_name bgt2.test;
     ssl_certificate $cert_file;
     ssl_certificate_key $key_file;
-    include /etc/nginx/snippets/antiddos-bgt2/server-context.conf;
+    include /etc/nginx/snippets/logban-bgt2/server-context.conf;
     location / {
-        include /etc/nginx/snippets/antiddos-bgt2/proxy-location.conf;
-        access_log /var/log/nginx/bgt2_antiddos.log antiddos_bgt2_bgt2_access;
+        include /etc/nginx/snippets/logban-bgt2/proxy-location.conf;
+        access_log /var/log/nginx/bgt2_logban.log logban_bgt2_bgt2_access;
         proxy_pass http://127.0.0.1:18081;
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
@@ -73,7 +73,7 @@ server {
 EOF
     cat >"$http_conf" <<'EOF'
 # managed by scripts/two-site-lab.sh
-include /etc/nginx/snippets/antiddos-bgt2/http-site.conf;
+include /etc/nginx/snippets/logban-bgt2/http-site.conf;
 EOF
 }
 case "$command_name" in
@@ -88,12 +88,12 @@ case "$command_name" in
             chmod 0600 "$key_file"; chmod 0644 "$cert_file"
         fi
         cat >"$content_dir/index.html" <<'EOF'
-<!doctype html><html lang="ru"><meta charset="utf-8"><title>bgt2 AntiDDoS lab</title><body><h1>bgt2.test</h1><p>Отдельный proxy-контур AntiDDoS.</p></body></html>
+<!doctype html><html lang="ru"><meta charset="utf-8"><title>bgt2 LogBan lab</title><body><h1>bgt2.test</h1><p>Отдельный proxy-контур LogBan.</p></body></html>
 EOF
         cat >"$unit_file" <<EOF
 # managed by scripts/two-site-lab.sh
 [Unit]
-Description=AntiDDoS two-site lab upstream
+Description=LogBan two-site lab upstream
 After=network.target
 [Service]
 Type=simple
@@ -110,23 +110,23 @@ EOF
         write_base_site
         grep -Fqx "$host_line" /etc/hosts || printf '%s\n' "$host_line" >>/etc/hosts
         systemctl daemon-reload
-        systemctl enable --now antiddos-lab-upstream.service
+        systemctl enable --now logban-lab-upstream.service
         nginx -t
         systemctl reload nginx
         curl --noproxy '*' -ksSf --resolve bgt2.test:443:127.0.0.1 https://bgt2.test/ >/dev/null
-        printf 'bgt2.test baseline is ready; AntiDDoS is not attached yet.\n'
+        printf 'bgt2.test baseline is ready; LogBan is not attached yet.\n'
         ;;
     attach)
         require_root; require_commands
         managed_or_absent "$site_conf"; managed_or_absent "$http_conf"
         getent group adm >/dev/null || fail "group adm is required for daemon log access"
-        touch /var/log/nginx/bgt2_antiddos.log
-        chgrp adm /var/log/nginx/bgt2_antiddos.log
-        chmod 0640 /var/log/nginx/bgt2_antiddos.log
+        touch /var/log/nginx/bgt2_logban.log
+        chgrp adm /var/log/nginx/bgt2_logban.log
+        chmod 0640 /var/log/nginx/bgt2_logban.log
         write_attached_site
         nginx -t
         systemctl reload nginx
-        printf 'bgt2.test is attached to generated AntiDDoS snippets.\n'
+        printf 'bgt2.test is attached to generated LogBan snippets.\n'
         ;;
     detach)
         require_root; require_commands
@@ -135,14 +135,14 @@ EOF
         write_base_site
         nginx -t
         systemctl reload nginx
-        printf 'bgt2.test remains available, AntiDDoS includes are detached.\n'
+        printf 'bgt2.test remains available, LogBan includes are detached.\n'
         ;;
     cleanup)
         require_root; require_commands
         managed_or_absent "$site_conf"; managed_or_absent "$unit_file"
-        systemctl disable --now antiddos-lab-upstream.service 2>/dev/null || true
+        systemctl disable --now logban-lab-upstream.service 2>/dev/null || true
         rm -f -- "$site_conf" "$http_conf" "$unit_file"
-        awk '$0 != "127.0.0.1 bgt2.test # antiddos-two-site-lab"' /etc/hosts >"$lab_dir/hosts.new"
+        awk '$0 != "127.0.0.1 bgt2.test # logban-two-site-lab"' /etc/hosts >"$lab_dir/hosts.new"
         install -o root -g root -m 0644 "$lab_dir/hosts.new" /etc/hosts
         systemctl daemon-reload
         nginx -t
@@ -151,12 +151,12 @@ EOF
         ;;
     status)
         printf 'bgt2 DNS: '; getent hosts bgt2.test || true
-        systemctl --no-pager --full status antiddos-lab-upstream.service || true
-        nginx -T 2>&1 | grep -n -B2 -A8 -E 'server_name bgt2\.test|antiddos-bgt2' || true
+        systemctl --no-pager --full status logban-lab-upstream.service || true
+        nginx -T 2>&1 | grep -n -B2 -A8 -E 'server_name bgt2\.test|logban-bgt2' || true
         curl --noproxy '*' -ksS -o /dev/null -w 'bgt2 HTTP %{http_code}\n' --resolve bgt2.test:443:127.0.0.1 https://bgt2.test/
         ;;
     *)
         printf 'Usage: sudo %s prepare|attach|detach|status|cleanup\n' "$0"
-        printf 'prepare: independent bgt2 proxy site; attach: enable generated AntiDDoS includes.\n'
+        printf 'prepare: independent bgt2 proxy site; attach: enable generated LogBan includes.\n'
         ;;
 esac

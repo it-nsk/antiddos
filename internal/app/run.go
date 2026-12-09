@@ -12,22 +12,22 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/action"
-	"github.com/it-nsk/antiddos/internal/blockmanager"
-	"github.com/it-nsk/antiddos/internal/blockpolicy"
-	"github.com/it-nsk/antiddos/internal/challengeadmin"
-	"github.com/it-nsk/antiddos/internal/config"
-	"github.com/it-nsk/antiddos/internal/configservice"
-	"github.com/it-nsk/antiddos/internal/control"
-	"github.com/it-nsk/antiddos/internal/engine"
-	"github.com/it-nsk/antiddos/internal/metrics"
-	"github.com/it-nsk/antiddos/internal/parser"
-	"github.com/it-nsk/antiddos/internal/reader"
-	"github.com/it-nsk/antiddos/internal/request"
-	"github.com/it-nsk/antiddos/internal/softblock"
-	"github.com/it-nsk/antiddos/internal/softfeed"
-	"github.com/it-nsk/antiddos/internal/storage"
-	"github.com/it-nsk/antiddos/internal/webcontrol"
+	"github.com/it-nsk/logban/internal/action"
+	"github.com/it-nsk/logban/internal/blockmanager"
+	"github.com/it-nsk/logban/internal/blockpolicy"
+	"github.com/it-nsk/logban/internal/challengeadmin"
+	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/configservice"
+	"github.com/it-nsk/logban/internal/control"
+	"github.com/it-nsk/logban/internal/engine"
+	"github.com/it-nsk/logban/internal/metrics"
+	"github.com/it-nsk/logban/internal/parser"
+	"github.com/it-nsk/logban/internal/reader"
+	"github.com/it-nsk/logban/internal/request"
+	"github.com/it-nsk/logban/internal/softblock"
+	"github.com/it-nsk/logban/internal/softfeed"
+	"github.com/it-nsk/logban/internal/storage"
+	"github.com/it-nsk/logban/internal/webcontrol"
 )
 
 const lineBufferSize = 256
@@ -226,7 +226,7 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 	var softFeedPath string
 	softFeedGroupID := -1
 	var softFeedEpoch string
-	softFeedEnabled := config.UsesSoftBlock(cfg) || os.Getenv("ANTIDDOS_SOFT_BLOCK_ENABLED") == "1"
+	softFeedEnabled := config.UsesSoftBlock(cfg) || envValue("LOGBAN_SOFT_BLOCK_ENABLED", "ANTIDDOS_SOFT_BLOCK_ENABLED") == "1"
 	softManager, err = softblock.New(blockPolicy, database, softfeed.MaxDecisions)
 	if err != nil {
 		return err
@@ -264,13 +264,16 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 		if opts.SoftFeedSocketGroupID != nil {
 			softFeedGroupID = *opts.SoftFeedSocketGroupID
 		} else {
-			group, lookupErr := user.LookupGroup("antiddos-soft-feed")
+			group, lookupErr := user.LookupGroup("logban-soft-feed")
 			if lookupErr != nil {
-				return fmt.Errorf("lookup antiddos-soft-feed group: %w", lookupErr)
+				group, lookupErr = user.LookupGroup("antiddos-soft-feed")
+			}
+			if lookupErr != nil {
+				return fmt.Errorf("lookup logban-soft-feed group: %w", lookupErr)
 			}
 			softFeedGroupID, err = strconv.Atoi(group.Gid)
 			if err != nil {
-				return fmt.Errorf("parse antiddos-soft-feed GID: %w", err)
+				return fmt.Errorf("parse logban-soft-feed GID: %w", err)
 			}
 		}
 		softFeedEpoch, err = softfeed.NewEpoch()
@@ -320,7 +323,7 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 				return manager.RemoveConfiguredWhitelist(ctx, func(result action.Result) { logBlockResult(logger, result, false) })
 			},
 		}
-		if !opts.Once && os.Getenv("ANTIDDOS_AUTO_APPLY") == "1" {
+		if !opts.Once && envValue("LOGBAN_AUTO_APPLY", "ANTIDDOS_AUTO_APPLY") == "1" {
 			service.ApplyConfig = func() { stop(ErrConfigRestart) }
 		}
 		localServers++
@@ -614,6 +617,13 @@ readLoop:
 		logger.Warn("analysis excluded late requests", "late_events", statistics.lateEvents, "late_matching_requests", statistics.lateMatchingRequests)
 	}
 	return nil
+}
+
+func envValue(primary, legacy string) string {
+	if value := os.Getenv(primary); value != "" {
+		return value
+	}
+	return os.Getenv(legacy)
 }
 
 func whitelistFromDocument(document configservice.Document) func(netip.Addr, string) bool {

@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/hostpattern"
+	"github.com/it-nsk/logban/internal/hostpattern"
 )
 
 const (
@@ -266,7 +266,7 @@ func (client *Client) PollOnce(ctx context.Context) error {
 		query.Set("revision", strconv.FormatUint(snapshot.Revision, 10))
 		query.Set("wait", "1")
 	}
-	requestURL := "http://antiddos/v1/soft-decisions"
+	requestURL := "http://logban/v1/soft-decisions"
 	if encoded := query.Encode(); encoded != "" {
 		requestURL += "?" + encoded
 	}

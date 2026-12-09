@@ -60,8 +60,8 @@ def request(path, method='GET', data=None, headers=None):
     with r: return r.status,r.read().decode(),dict(r.headers)
 def direct_check():
     s=socket.socket(socket.AF_UNIX); s.settimeout(2); s.connect(str(checkpath))
-    s.sendall(b'GET /__antiddos_check HTTP/1.1\r\nHost: checker\r\nX-AntiDDoS-Host: example.test\r\nX-AntiDDoS-Authority: example.test\r\nX-AntiDDoS-Scheme: https\r\nX-AntiDDoS-IP: 127.0.0.1\r\nX-AntiDDoS-URI: /protected\r\nX-AntiDDoS-Method: GET\r\nConnection: close\r\n\r\n')
-    r=http.client.HTTPResponse(s); r.begin(); value=(r.status,r.getheader('X-AntiDDoS-Reason')); r.read(); s.close(); return value
+    s.sendall(b'GET /__logban_check HTTP/1.1\r\nHost: checker\r\nX-LogBan-Host: example.test\r\nX-LogBan-Authority: example.test\r\nX-LogBan-Scheme: https\r\nX-LogBan-IP: 127.0.0.1\r\nX-LogBan-URI: /protected\r\nX-LogBan-Method: GET\r\nConnection: close\r\n\r\n')
+    r=http.client.HTTPResponse(s); r.begin(); value=(r.status,r.getheader('X-LogBan-Reason')); r.read(); s.close(); return value
 def until_status(want, timeout=6):
     end=time.monotonic()+timeout
     while time.monotonic()<end:
@@ -72,8 +72,8 @@ def until_status(want, timeout=6):
 
 try:
     (d/'environment.json').write_text(json.dumps({x:run([x,'-v' if x=='nginx' else 'version']).stderr+commands[-1]['stdout'] for x in ('nginx','go')},indent=2))
-    env={**os.environ,'GOCACHE':'/tmp/antiddos-go-cache-20261021'}
-    p=run(['go','build','-o',str(d/'antiddos'),'./cmd/antiddos'],cwd=ROOT,env=env); check('build checker',p.returncode==0,p.stderr)
+    env={**os.environ,'GOCACHE':'/tmp/logban-go-cache-20261021'}
+    p=run(['go','build','-o',str(d/'logban'),'./cmd/logban'],cwd=ROOT,env=env); check('build checker',p.returncode==0,p.stderr)
     if p.returncode: raise RuntimeError('build failed')
     probe_env={**env,'CGO_ENABLED':'0'}
     p=run(['go','build','-o',str(d/'uds-probe'),'./tests/integration/softblock/cmd/uds-probe'],cwd=ROOT,env=probe_env); check('build UDS permission probe',p.returncode==0,p.stderr)
@@ -83,7 +83,7 @@ try:
     secret=lambda:base64.b64encode(os.urandom(32)).decode()
     (d/'keys.json').write_text(json.dumps({'provider_secret':secret(),'current':{'id':'temporary','secret':secret()},'previous':[]})); (d/'keys.json').chmod(0o600)
     feedpath=d/'feed.sock'; checkpath=d/'check'/'check.sock'; upstream=port(); fastcgi=port(); https=port()
-    checker=start('checker',[str(d/'antiddos'),'challenge','--credential-file',str(d/'keys.json'),'--feed-socket',str(feedpath),'--check-socket',str(checkpath),'--check-group',grp.getgrgid(os.getgid()).gr_name]); waitpath(checkpath,checker)
+    checker=start('checker',[str(d/'logban'),'challenge','--credential-file',str(d/'keys.json'),'--feed-socket',str(feedpath),'--check-socket',str(checkpath),'--check-group',grp.getgrgid(os.getgid()).gr_name]); waitpath(checkpath,checker)
     app=start('upstream',[sys.executable,str(ROOT/'tests/integration/softblock/nginx_contract.py'),'--serve','upstream',str(upstream)])
     php_script=d/'fixture.php'
     php_script.write_text('<?php\nheader("Content-Type: application/json");\n$uri=$_SERVER["REQUEST_URI"] ?? "";\nforeach ([401,403,429,500] as $status) { if (str_contains($uri, "/".$status)) { http_response_code($status); break; } }\necho json_encode(["method"=>$_SERVER["REQUEST_METHOD"] ?? "", "uri"=>$uri, "body"=>file_get_contents("php://input")]);\n')
@@ -103,12 +103,12 @@ catch_workers_output = yes
 ''')
     fcgi=start('php-fpm',['/usr/sbin/php-fpm8.4','-F','-y',str(fpm_config)])
     waittcp(upstream,app); waittcp(fastcgi,fcgi)
-    headers='''proxy_set_header X-AntiDDoS-IP $remote_addr;
-      proxy_set_header X-AntiDDoS-Host $host;
-      proxy_set_header X-AntiDDoS-Authority $http_host;
-      proxy_set_header X-AntiDDoS-URI $request_uri;
-      proxy_set_header X-AntiDDoS-Method $request_method;
-      proxy_set_header X-AntiDDoS-Scheme $scheme;
+    headers='''proxy_set_header X-LogBan-IP $remote_addr;
+      proxy_set_header X-LogBan-Host $host;
+      proxy_set_header X-LogBan-Authority $http_host;
+      proxy_set_header X-LogBan-URI $request_uri;
+      proxy_set_header X-LogBan-Method $request_method;
+      proxy_set_header X-LogBan-Scheme $scheme;
       proxy_set_header X-Forwarded-For "";
       proxy_set_header Authorization "";
       proxy_set_header Upgrade $http_upgrade;
@@ -118,16 +118,16 @@ pid {d}/nginx.pid;
 error_log {d}/nginx-error.log notice;
 events {{ worker_connections 128; }}
 http {{
- map $sent_http_x_antiddos_response_origin $antiddos_response_origin {{ challenge challenge; service service; default application; }}
- log_format antiddos '$remote_addr [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $antiddos_response_origin';
- access_log {d}/access.log antiddos;
+ map $sent_http_x_logban_response_origin $logban_response_origin {{ challenge challenge; service service; default application; }}
+ log_format logban '$remote_addr [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $logban_response_origin';
+ access_log {d}/access.log logban;
  server {{
   listen 127.0.0.1:{https} ssl;
   server_name example.test;
   ssl_certificate {d}/tls.crt; ssl_certificate_key {d}/tls.key;
   location = /_check {{
    internal;
-   proxy_pass http://unix:{checkpath}:/__antiddos_check;
+   proxy_pass http://unix:{checkpath}:/__logban_check;
    proxy_pass_request_body off; proxy_set_header Content-Length "";
    {headers}
    proxy_set_header Cookie $http_cookie;
@@ -137,44 +137,44 @@ http {{
   location @fail_open {{ return 204; }}
   location @challenge {{
    if ($auth_decision != challenge) {{ return 403; }}
-   rewrite ^ /__antiddos/challenge? break;
+   rewrite ^ /__logban/challenge? break;
    proxy_pass http://unix:{checkpath}:;
    {headers}
    proxy_set_header Cookie $http_cookie;
-   add_header X-AntiDDoS-Response-Origin challenge always;
+   add_header X-LogBan-Response-Origin challenge always;
   }}
-  location = /__antiddos/verify {{
+  location = /__logban/verify {{
    auth_request off; proxy_pass http://unix:{checkpath}:;
    {headers}
-   add_header X-AntiDDoS-Response-Origin service always;
+   add_header X-LogBan-Response-Origin service always;
   }}
-  location ^~ /__antiddos/assets/ {{
+  location ^~ /__logban/assets/ {{
    auth_request off; proxy_pass http://unix:{checkpath}:;
    {headers}
-   add_header X-AntiDDoS-Response-Origin service always;
+   add_header X-LogBan-Response-Origin service always;
   }}
   location ^~ /protected {{
    auth_request /_check;
-   auth_request_set $auth_decision $upstream_http_x_antiddos_decision;
+   auth_request_set $auth_decision $upstream_http_x_logban_decision;
    error_page 403 =429 @challenge;
    proxy_intercept_errors off;
-   proxy_hide_header X-AntiDDoS-Response-Origin;
-   add_header X-AntiDDoS-Response-Origin application always;
+   proxy_hide_header X-LogBan-Response-Origin;
+   add_header X-LogBan-Response-Origin application always;
    proxy_pass http://127.0.0.1:{upstream};
   }}
   location = /trigger {{
    auth_request /_check;
-   auth_request_set $auth_decision $upstream_http_x_antiddos_decision;
+   auth_request_set $auth_decision $upstream_http_x_logban_decision;
    error_page 403 =429 @challenge;
    proxy_intercept_errors off;
-   add_header X-AntiDDoS-Response-Origin application always;
+   add_header X-LogBan-Response-Origin application always;
    proxy_pass http://127.0.0.1:{upstream};
   }}
   location = /rewrite {{ rewrite ^ /protected?rewritten=1 last; }}
   location = /native-deny {{ deny all; }}
   location ^~ /fcgi/ {{
    auth_request /_check;
-   auth_request_set $auth_decision $upstream_http_x_antiddos_decision;
+   auth_request_set $auth_decision $upstream_http_x_logban_decision;
    error_page 403 =429 @challenge;
    fastcgi_intercept_errors off;
    include /etc/nginx/fastcgi_params;
@@ -201,19 +201,19 @@ http {{
     check('starting checker returns 204 before first feed',direct==(204,'no_snapshot'),direct)
     check('starting checker fails open through Nginx',code==200,body[:150])
     daemon_config={
-      'log_sources':{'web':{'path':str(d/'access.log'),'format':'nginx_custom','log_format':'$remote_addr [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $antiddos_response_origin'}},
+      'log_sources':{'web':{'path':str(d/'access.log'),'format':'nginx_custom','log_format':'$remote_addr [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $logban_response_origin'}},
       'database_path':str(d/'state.sqlite'),'start_position':'end','block_mode':'soft_block','block_duration':'10m',
       'soft_block':{'cookie_ttl':'30m','sites':{'main':{'hosts':['example.test'],'log_sources':['web']}}},
       'engine':{'rules':[{'id':'trigger','log_source':'web','path_regex':'^/trigger$','window':'5s','threshold':1,'group_by':'ip'}]}}
     (d/'daemon-config.json').write_text(json.dumps(daemon_config,indent=2)+'\n')
-    daemon=start('daemon',[str(d/'antiddos'),'run','--config',str(d/'daemon-config.json'),'--soft-feed-socket',str(feedpath),'--soft-feed-group',grp.getgrgid(os.getgid()).gr_name]); waitpath(feedpath,daemon)
+    daemon=start('daemon',[str(d/'logban'),'run','--config',str(d/'daemon-config.json'),'--soft-feed-socket',str(feedpath),'--soft-feed-group',grp.getgrgid(os.getgid()).gr_name]); waitpath(feedpath,daemon)
     for _ in range(60):
         direct=direct_check()
         if direct==(204,'no_decision'): break
         time.sleep(.1)
     check('authorized socket client and no-decision 204',direct==(204,'no_decision'),direct)
     check('no decision allows upstream',code==200,body[:150])
-    container_base=f'antiddos-uds-{os.getpid()}'
+    container_base=f'logban-uds-{os.getpid()}'
     docker_base=['docker','run','--rm','--network','none','--mount',f'type=bind,src={d},dst=/fixture,readonly']
     outsider=run(docker_base+['--name',container_base+'-outsider','--user','65534:65534','ubuntu:24.04','/fixture/uds-probe','/fixture/check/check.sock'])
     check('outsider socket denied',outsider.returncode!=0 and ('permission denied' in outsider.stderr.lower() or 'connect: permission denied' in outsider.stderr.lower()),outsider.stderr.strip())
@@ -234,7 +234,7 @@ http {{
     with sqlite3.connect(d/'state.sqlite') as db:
         decision=db.execute("SELECT site_id,rule_id,source_id,ip FROM soft_block_decisions").fetchone()
     check('decision persisted in temporary SQLite',decision==('main','trigger','web','127.0.0.1'),decision)
-    forged={'X-AntiDDoS-IP':'203.0.113.77','X-AntiDDoS-URI':'/forged','X-AntiDDoS-Method':'POST','X-AntiDDoS-Scheme':'http'}
+    forged={'X-LogBan-IP':'203.0.113.77','X-LogBan-URI':'/forged','X-LogBan-Method':'POST','X-LogBan-Scheme':'http'}
     code,body,_=request('/protected?forged=1',headers=forged); check('forged metadata overwritten',code==429 and '<altcha-widget' in body,f'status={code}')
     code,body,_=request('/protected?upgrade=1',headers={'Upgrade':'websocket','Connection':'upgrade'}); check('upgrade bypasses challenge',code==200,f'status={code} body={body[:120]}')
     for method in ('POST','PUT','DELETE','OPTIONS'):
@@ -256,7 +256,7 @@ http {{
     daemon.terminate(); daemon.wait(timeout=5); time.sleep(6)
     direct=direct_check(); check('stale feed checker 204',direct==(204,'feed_stale'),direct)
     code,body,_=request('/protected'); check('stale feed fails open',code==200,f'status={code}')
-    daemon2=start('daemon-restart',[str(d/'antiddos'),'run','--config',str(d/'daemon-config.json'),'--soft-feed-socket',str(feedpath),'--soft-feed-group',grp.getgrgid(os.getgid()).gr_name]); waitpath(feedpath,daemon2)
+    daemon2=start('daemon-restart',[str(d/'logban'),'run','--config',str(d/'daemon-config.json'),'--soft-feed-socket',str(feedpath),'--soft-feed-group',grp.getgrgid(os.getgid()).gr_name]); waitpath(feedpath,daemon2)
     for _ in range(80):
         direct=direct_check()
         if direct==(403,'decision_active'): break

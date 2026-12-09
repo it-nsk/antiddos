@@ -6,11 +6,11 @@ import (
 	"log/slog"
 	"net/netip"
 
-	"github.com/it-nsk/antiddos/internal/action"
-	"github.com/it-nsk/antiddos/internal/blockmanager"
-	"github.com/it-nsk/antiddos/internal/blockpolicy"
-	"github.com/it-nsk/antiddos/internal/config"
-	"github.com/it-nsk/antiddos/internal/storage"
+	"github.com/it-nsk/logban/internal/action"
+	"github.com/it-nsk/logban/internal/blockmanager"
+	"github.com/it-nsk/logban/internal/blockpolicy"
+	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/storage"
 )
 
 // ReconcileDisabledFirewalls removes still-active elements from every supported

@@ -6,8 +6,8 @@ set -Eeuo pipefail
 # the daemon to unblock the documentation IPs that it generated.
 
 duration_seconds=${1:-600}
-config_file=/etc/antiddos/config.json
-binary=/usr/local/bin/antiddos
+config_file=/etc/logban/config.json
+binary=/usr/local/bin/logban
 
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 

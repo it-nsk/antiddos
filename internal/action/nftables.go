@@ -24,7 +24,7 @@ const (
 	nftRuleComment  = "antiddos-managed"
 )
 
-// NFTables manages the AntiDDoS-owned table, sets, chains, and block elements.
+// NFTables manages the LogBan-owned table, sets, chains, and block elements.
 // It never modifies other tables or invokes a shell.
 type NFTables struct {
 	// Binary may override the nft executable path. Empty uses "nft" from PATH.
@@ -35,7 +35,7 @@ type NFTables struct {
 }
 
 // ReadManagedBlocks reads only the two sets in the already namespaced,
-// AntiDDoS-owned table. JSON avoids parsing nft's presentation format.
+// LogBan-owned table. JSON avoids parsing nft's presentation format.
 func (nftAction *NFTables) ReadManagedBlocks(ctx context.Context) ([]ManagedBlock, error) {
 	if nftAction == nil {
 		return nil, fmt.Errorf("nftables action is not configured")
@@ -53,7 +53,7 @@ func (nftAction *NFTables) ReadManagedBlocks(ctx context.Context) ([]ManagedBloc
 		return nil, fmt.Errorf("inspect managed nftables table: %w: %s", err, strings.TrimSpace(string(table)))
 	}
 	if !nftTableIsOwned(table) {
-		return nil, fmt.Errorf("nftables table %s %s is not marked as AntiDDoS-owned", NftFamily, NftTable)
+		return nil, fmt.Errorf("nftables table %s %s is not marked as LogBan-owned", NftFamily, NftTable)
 	}
 	now := time.Now()
 	if nftAction.now != nil {
@@ -228,7 +228,7 @@ func (nftAction *NFTables) Apply(ctx context.Context, request BlockRequest) Resu
 	}
 }
 
-// Remove deletes one address from the AntiDDoS-owned set. It never flushes a set.
+// Remove deletes one address from the LogBan-owned set. It never flushes a set.
 func (nftAction *NFTables) Remove(ctx context.Context, ip netip.Addr) Result {
 	if err := ctx.Err(); err != nil {
 		return Result{Status: StatusFailed, IP: ip, Err: err}
@@ -262,7 +262,7 @@ func (nftAction *NFTables) Remove(ctx context.Context, ip netip.Addr) Result {
 	return Result{Status: StatusFailed, IP: ip, Err: fmt.Errorf("nft delete element failed: %w: %s", runErr, strings.TrimSpace(string(output)))}
 }
 
-// Initialize creates only the AntiDDoS-owned table, sets, chains, and rules.
+// Initialize creates only the LogBan-owned table, sets, chains, and rules.
 // Existing objects are validated and never flushed or replaced.
 func (nftAction *NFTables) Initialize(ctx context.Context) error {
 	if nftAction == nil {
@@ -294,7 +294,7 @@ func (nftAction *NFTables) Initialize(ctx context.Context) error {
 		}
 	}
 	if !strings.Contains(string(table), `comment "`+nftTableComment+`"`) {
-		return fmt.Errorf("nftables table %s %s already exists and is not marked as AntiDDoS-owned", NftFamily, NftTable)
+		return fmt.Errorf("nftables table %s %s already exists and is not marked as LogBan-owned", NftFamily, NftTable)
 	}
 
 	if err := nftAction.ensureSet(command, NftIPv4Set, "ipv4_addr"); err != nil {
@@ -316,13 +316,13 @@ func (nftAction *NFTables) Initialize(ctx context.Context) error {
 	return nil
 }
 
-// ValidateOwnedTable checks the complete AntiDDoS-owned schema without changing
+// ValidateOwnedTable checks the complete LogBan-owned schema without changing
 // firewall state. A false result means the table is absent.
 func (nftAction *NFTables) ValidateOwnedTable(ctx context.Context) (bool, error) {
 	return nftAction.validateOwnedTable(ctx, false)
 }
 
-// RemoveOwnedTable validates the complete AntiDDoS-owned schema before deleting
+// RemoveOwnedTable validates the complete LogBan-owned schema before deleting
 // its table. It never flushes a ruleset or touches any other nftables object.
 func (nftAction *NFTables) RemoveOwnedTable(ctx context.Context) (bool, error) {
 	return nftAction.validateOwnedTable(ctx, true)
@@ -349,19 +349,19 @@ func (nftAction *NFTables) validateOwnedTable(ctx context.Context, remove bool) 
 		return false, fmt.Errorf("inspect nftables table %s %s: %w: %s", NftFamily, NftTable, err, strings.TrimSpace(string(table)))
 	}
 	if !strings.Contains(string(table), `comment "`+nftTableComment+`"`) {
-		return false, fmt.Errorf("nftables table %s %s is not marked as AntiDDoS-owned", NftFamily, NftTable)
+		return false, fmt.Errorf("nftables table %s %s is not marked as LogBan-owned", NftFamily, NftTable)
 	}
 	wantObjects := map[string]bool{"set:" + NftIPv4Set: false, "set:" + NftIPv6Set: false, "chain:input": false, "chain:forward": false}
 	for _, match := range nftObjectDeclaration.FindAllStringSubmatch(string(table), -1) {
 		key := match[1] + ":" + match[2]
 		if _, ok := wantObjects[key]; !ok {
-			return false, fmt.Errorf("AntiDDoS nftables table contains unexpected %s %q", match[1], match[2])
+			return false, fmt.Errorf("LogBan nftables table contains unexpected %s %q", match[1], match[2])
 		}
 		wantObjects[key] = true
 	}
 	for object, found := range wantObjects {
 		if !found {
-			return false, fmt.Errorf("AntiDDoS nftables table is missing %s", strings.Replace(object, ":", " ", 1))
+			return false, fmt.Errorf("LogBan nftables table is missing %s", strings.Replace(object, ":", " ", 1))
 		}
 	}
 	for _, set := range []struct{ name, addressType string }{{NftIPv4Set, "ipv4_addr"}, {NftIPv6Set, "ipv6_addr"}} {
@@ -405,7 +405,7 @@ func (nftAction *NFTables) validateOwnedTable(ctx context.Context, remove bool) 
 	}
 	output, err := command("delete", "table", NftFamily, NftTable)
 	if err != nil {
-		return false, fmt.Errorf("delete AntiDDoS nftables table: %w: %s", err, strings.TrimSpace(string(output)))
+		return false, fmt.Errorf("delete LogBan nftables table: %w: %s", err, strings.TrimSpace(string(output)))
 	}
 	return true, nil
 }
@@ -486,9 +486,9 @@ func (nftAction *NFTables) ensureRule(command func(...string) ([]byte, error), c
 		}
 	}
 
-	// Rules from older AntiDDoS versions had no comment and blocked all traffic.
+	// Rules from older LogBan versions had no comment and blocked all traffic.
 	// Remove those when a port restriction is configured, and replace stale
-	// commented AntiDDoS rules after a configuration change.
+	// commented LogBan rules after a configuration change.
 	for _, line := range lines {
 		body, handle, ok := nftRuleLine(line)
 		if !ok {
@@ -500,7 +500,7 @@ func (nftAction *NFTables) ensureRule(command func(...string) ([]byte, error), c
 		if (managedForTarget && !strings.Contains(body, `comment "`+marker+`"`)) || legacyBroad {
 			output, err = command("delete", "rule", NftFamily, NftTable, chain, "handle", strconv.Itoa(handle))
 			if err != nil {
-				return fmt.Errorf("remove obsolete AntiDDoS rule from %s: %w: %s", chain, err, strings.TrimSpace(string(output)))
+				return fmt.Errorf("remove obsolete LogBan rule from %s: %w: %s", chain, err, strings.TrimSpace(string(output)))
 			}
 		}
 	}

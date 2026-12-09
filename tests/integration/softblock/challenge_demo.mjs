@@ -44,9 +44,9 @@ try {
   browser = await chromium.launch({ executablePath: chrome, headless, args: ['--no-sandbox', '--no-proxy-server', '--host-resolver-rules=MAP example.test 127.0.0.1', '--ignore-certificate-errors'] });
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   const page = await context.newPage();
-  await page.goto(`https://example.test:${port}/__antiddos/challenge`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`https://example.test:${port}/__logban/challenge`, { waitUntil: 'domcontentloaded' });
   await page.locator('altcha-widget').waitFor();
-  console.log(`Demo URL: https://example.test:${port}/__antiddos/challenge`);
+  console.log(`Demo URL: https://example.test:${port}/__logban/challenge`);
   console.log('Chrome открыт с локальной ALTCHA-страницей. Дождитесь Verified и нажмите Continue.');
   console.log('Для завершения demo нажмите Ctrl+C. Внешние HTTP(S)-запросы запрещены.');
   await stopped;

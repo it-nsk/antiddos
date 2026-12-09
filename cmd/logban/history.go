@@ -14,28 +14,28 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/action"
-	"github.com/it-nsk/antiddos/internal/config"
-	"github.com/it-nsk/antiddos/internal/history"
-	"github.com/it-nsk/antiddos/internal/parser"
-	"github.com/it-nsk/antiddos/internal/storage"
+	"github.com/it-nsk/logban/internal/action"
+	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/history"
+	"github.com/it-nsk/logban/internal/parser"
+	"github.com/it-nsk/logban/internal/storage"
 )
 
 const historyUsage = `Usage:
-  antiddos history run [--source ID] --directory DIR --name-regex RE [OPTIONS]
-  antiddos history preview --directory DIR --name-regex RE [OPTIONS]
-  antiddos history import --config FILE --source ID --directory DIR \
+  logban history run [--source ID] --directory DIR --name-regex RE [OPTIONS]
+  logban history preview --directory DIR --name-regex RE [OPTIONS]
+  logban history import --config FILE --source ID --directory DIR \
       --name-regex RE --output FILE [OPTIONS]
-  antiddos history report --database FILE
-  antiddos history detections --database FILE [--limit N] [--before ID] [--from RFC3339 --to RFC3339]
-  antiddos history publish --config FILE --database FILE --confirm-import ID
-  antiddos history rewrite-rule --config FILE --database FILE --confirm-import ID --rule ID --from RFC3339 --to RFC3339
-  antiddos history preflight --database FILE --database FILE [--database FILE...]
-  antiddos history catalog list --catalog FILE
-  antiddos history catalog coverage --catalog FILE --source ID --from RFC3339 --to RFC3339
-  antiddos history catalog traffic --catalog FILE --from RFC3339 --to RFC3339
-  antiddos history catalog detections --catalog FILE --from RFC3339 --to RFC3339 [--limit N]
-  antiddos history catalog --catalog FILE --database FILE [--replace-import ID]
+  logban history report --database FILE
+  logban history detections --database FILE [--limit N] [--before ID] [--from RFC3339 --to RFC3339]
+  logban history publish --config FILE --database FILE --confirm-import ID
+  logban history rewrite-rule --config FILE --database FILE --confirm-import ID --rule ID --from RFC3339 --to RFC3339
+  logban history preflight --database FILE --database FILE [--database FILE...]
+  logban history catalog list --catalog FILE
+  logban history catalog coverage --catalog FILE --source ID --from RFC3339 --to RFC3339
+  logban history catalog traffic --catalog FILE --from RFC3339 --to RFC3339
+  logban history catalog detections --catalog FILE --from RFC3339 --to RFC3339 [--limit N]
+  logban history catalog --catalog FILE --database FILE [--replace-import ID]
 
 The RE2 regular expression is matched against each base filename in DIR, not
 against the full path. Matching is not implicitly anchored; use ^ and $ when a
@@ -88,7 +88,7 @@ func historyCommand(ctx context.Context, args []string, out io.Writer) error {
 		return historyCatalogCommand(ctx, args[1:], out)
 	}
 	if args[0] != "preview" {
-		return fmt.Errorf("unknown history command %q; use antiddos history --help", args[0])
+		return fmt.Errorf("unknown history command %q; use logban history --help", args[0])
 	}
 	return historyPreviewCommand(ctx, args[1:], out)
 }
@@ -100,7 +100,7 @@ func historyRunCommand(ctx context.Context, args []string, out io.Writer) error 
 	var maxInputBytes, maxExpandedBytes, sortMemoryBytes, maxSortBytes, allowMalformed int64
 	f := flag.NewFlagSet("history run", flag.ContinueOnError)
 	f.SetOutput(out)
-	f.StringVar(&configFile, "config", configPath(), "normal AntiDDoS configuration")
+	f.StringVar(&configFile, "config", configPath(), "normal LogBan configuration")
 	f.StringVar(&sourceID, "source", "", "configured logical log source (optional when only one exists)")
 	f.StringVar(&directory, "directory", "", "absolute directory containing archived logs (defaults beside current log with --snapshot-current)")
 	f.StringVar(&nameRegex, "name-regex", "", "Go RE2 expression matched against base filenames (defaults to numeric rotations with --snapshot-current)")
@@ -290,7 +290,7 @@ func historyRunCommand(ctx context.Context, args []string, out io.Writer) error 
 }
 
 func reserveHistoryResultPath(directory string) (string, error) {
-	file, err := os.CreateTemp(directory, ".antiddos-history-result-*.sqlite")
+	file, err := os.CreateTemp(directory, ".logban-history-result-*.sqlite")
 	if err != nil {
 		return "", fmt.Errorf("reserve history result path: %w", err)
 	}
@@ -456,7 +456,7 @@ func historyDetectionsCommand(ctx context.Context, args []string, out io.Writer)
 		return err
 	}
 	if database == "" || flags.NArg() != 0 || limit < 1 || limit > 1000 || before < 0 {
-		return fmt.Errorf("usage: antiddos history detections --database FILE [--limit 1..1000] [--before ID] [--from RFC3339 --to RFC3339]")
+		return fmt.Errorf("usage: logban history detections --database FILE [--limit 1..1000] [--before ID] [--from RFC3339 --to RFC3339]")
 	}
 	reader, err := storage.OpenReader(database)
 	if err != nil {
@@ -519,7 +519,7 @@ func historyPublishCommand(ctx context.Context, args []string, out io.Writer) er
 		return err
 	}
 	if flags.NArg() != 0 || resultPath == "" || confirmImport == "" {
-		return fmt.Errorf("usage: antiddos history publish --config FILE --database FILE --confirm-import ID")
+		return fmt.Errorf("usage: logban history publish --config FILE --database FILE --confirm-import ID")
 	}
 	cfg, err := config.Load(configPath)
 	if err != nil {
@@ -555,7 +555,7 @@ func historyRewriteRuleCommand(ctx context.Context, args []string, out io.Writer
 		return err
 	}
 	if flags.NArg() != 0 || resultPath == "" || importID == "" || ruleID == "" {
-		return fmt.Errorf("usage: antiddos history rewrite-rule --config FILE --database FILE --confirm-import ID --rule ID --from RFC3339 --to RFC3339")
+		return fmt.Errorf("usage: logban history rewrite-rule --config FILE --database FILE --confirm-import ID --rule ID --from RFC3339 --to RFC3339")
 	}
 	from, to, err := parseHistoryPeriod(fromText, toText)
 	if err != nil {
@@ -618,7 +618,7 @@ func historyCatalogCommand(ctx context.Context, args []string, out io.Writer) er
 		return err
 	}
 	if flags.NArg() != 0 || catalog == "" || database == "" {
-		return fmt.Errorf("usage: antiddos history catalog --catalog FILE --database FILE")
+		return fmt.Errorf("usage: logban history catalog --catalog FILE --database FILE")
 	}
 	var result history.CatalogResult
 	var err error
@@ -658,7 +658,7 @@ func historyCatalogCoverageCommand(ctx context.Context, args []string, out io.Wr
 		return err
 	}
 	if flags.NArg() != 0 || catalog == "" || sourceID == "" {
-		return fmt.Errorf("usage: antiddos history catalog coverage --catalog FILE --source ID --from RFC3339 --to RFC3339")
+		return fmt.Errorf("usage: logban history catalog coverage --catalog FILE --source ID --from RFC3339 --to RFC3339")
 	}
 	coverage, err := history.ReadCatalogCoverage(ctx, catalog, sourceID, from, to)
 	if err != nil {
@@ -693,7 +693,7 @@ func historyCatalogDetectionsCommand(ctx context.Context, args []string, out io.
 		return err
 	}
 	if flags.NArg() != 0 || catalog == "" {
-		return fmt.Errorf("usage: antiddos history catalog detections --catalog FILE --from RFC3339 --to RFC3339 [--limit N]")
+		return fmt.Errorf("usage: logban history catalog detections --catalog FILE --from RFC3339 --to RFC3339 [--limit N]")
 	}
 	detections, err := history.ReadCatalogDetections(ctx, catalog, from, to, limit)
 	if err != nil {
@@ -722,7 +722,7 @@ func historyCatalogTrafficCommand(ctx context.Context, args []string, out io.Wri
 		return err
 	}
 	if catalog == "" {
-		return fmt.Errorf("usage: antiddos history catalog traffic --catalog FILE --from RFC3339 --to RFC3339")
+		return fmt.Errorf("usage: logban history catalog traffic --catalog FILE --from RFC3339 --to RFC3339")
 	}
 	traffic, err := history.ReadCatalogTraffic(ctx, catalog, from, to)
 	if err != nil {
@@ -753,7 +753,7 @@ func historyCatalogListCommand(ctx context.Context, args []string, out io.Writer
 		return err
 	}
 	if flags.NArg() != 0 || catalog == "" {
-		return fmt.Errorf("usage: antiddos history catalog list --catalog FILE")
+		return fmt.Errorf("usage: logban history catalog list --catalog FILE")
 	}
 	entries, err := history.CatalogEntries(ctx, catalog)
 	if err != nil {
@@ -781,7 +781,7 @@ func historyPreflightCommand(ctx context.Context, args []string, out io.Writer) 
 		return err
 	}
 	if flags.NArg() != 0 || len(databases) < 2 {
-		return fmt.Errorf("usage: antiddos history preflight --database FILE --database FILE [--database FILE...]")
+		return fmt.Errorf("usage: logban history preflight --database FILE --database FILE [--database FILE...]")
 	}
 	candidates := make([]coverageCandidate, 0, len(databases))
 	for _, database := range databases {
@@ -851,7 +851,7 @@ func historyReportCommand(ctx context.Context, args []string, out io.Writer) err
 		return err
 	}
 	if flags.NArg() != 0 || database == "" {
-		return fmt.Errorf("usage: antiddos history report --database FILE")
+		return fmt.Errorf("usage: logban history report --database FILE")
 	}
 	reader, err := storage.OpenReader(database)
 	if err != nil {

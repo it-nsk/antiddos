@@ -1,4 +1,4 @@
-module github.com/it-nsk/antiddos
+module github.com/it-nsk/logban
 
 go 1.26.8
 

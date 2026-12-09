@@ -1,0 +1,31 @@
+[Unit]
+Description=LogBan access log analyzer (legacy systemd)
+After=local-fs.target iptables.service
+
+[Service]
+Type=simple
+# systemd before v229 cannot grant AmbientCapabilities to a non-root service.
+# Keep the daemon root only on those legacy systems; Group=logban preserves
+# access to the web-control socket for the logban-web account.
+User=root
+Group=logban
+Environment=LOGBAN_AUTO_APPLY=1
+Environment=LOGBAN_CONFIG=/etc/logban/config.json
+Environment=LOGBAN_LEGACY_SYSTEMD=1
+EnvironmentFile=-/etc/default/logban
+ExecStart=/usr/local/bin/logban launch
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=10s
+NoNewPrivileges=true
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_SETPCAP CAP_DAC_OVERRIDE CAP_FOWNER
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=full
+ReadWriteDirectories=/etc/logban
+RuntimeDirectory=logban
+RuntimeDirectoryMode=0750
+
+[Install]
+WantedBy=multi-user.target

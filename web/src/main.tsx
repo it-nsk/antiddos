@@ -227,7 +227,7 @@ function CaptchaRuleHelp() {
       <code>auth_request</code>. После сохранения настройки выполните:
       <ol>
         <li value={0}>
-          Найдите ID сайта в <code>/etc/antiddos/config.json</code>, в разделе{" "}
+          Найдите ID сайта в <code>/etc/logban/config.json</code>, в разделе{" "}
           <code>soft_block.sites</code>. В интерфейсе это блок{" "}
           <strong>Soft-block</strong> на странице правил. Например:
           <pre className="mt-2 mb-0"><code>{'"soft_block": {
@@ -238,24 +238,24 @@ function CaptchaRuleHelp() {
           Здесь ID сайта — <code>site</code>.
         </li>
         <li>
-          <code>sudo /usr/local/bin/antiddos nginx-snippet --config /etc/antiddos/config.json --site &lt;site_id&gt; --output /etc/nginx/snippets/antiddos-&lt;site_id&gt; --write</code>
+          <code>sudo /usr/local/bin/logban nginx-snippet --config /etc/logban/config.json --site &lt;site_id&gt; --output /etc/nginx/snippets/logban-&lt;site_id&gt; --write</code>
         </li>
         <li>
           Откройте{" "}
-          <code>/etc/nginx/snippets/antiddos-&lt;site_id&gt;/README.txt</code> и
+          <code>/etc/nginx/snippets/logban-&lt;site_id&gt;/README.txt</code> и
           подключите указанные там include в Nginx; затем добавьте worker Nginx
-          в группу <code>antiddos-check</code>.
+          в группу <code>logban-check</code>.
         </li>
         <li>
-          <code>sudo nginx -t &amp;&amp; sudo systemctl restart nginx antiddos antiddos-challenge</code>
+          <code>sudo nginx -t &amp;&amp; sudo systemctl restart nginx logban logban-challenge</code>
         </li>
       </ol>
       <span>
         Замените <code>&lt;site_id&gt;</code> на ID сайта из блока Soft-block.
         Проверка:{" "}
-        <code>sudo /usr/local/bin/antiddos soft-block doctor --config /etc/antiddos/config.json --site &lt;site_id&gt;</code>.{" "}
+        <code>sudo /usr/local/bin/logban soft-block doctor --config /etc/logban/config.json --site &lt;site_id&gt;</code>.{" "}
         <a
-          href="https://github.com/it-nsk/antiddos#soft-block-captcha-setup"
+          href="https://github.com/it-nsk/logban#soft-block-captcha-setup"
           target="_blank"
           rel="noreferrer"
         >
@@ -281,7 +281,7 @@ function App() {
   if (checking)
     return (
       <div className="login">
-        <p>Подключение к AntiDDoS…</p>
+        <p>Подключение к LogBan…</p>
       </div>
     );
   return session ? (
@@ -304,7 +304,7 @@ function Login({
   return (
     <main className="login">
       <div className="login-brand">
-        A<span>AntiDDoS</span>
+        A<span>LogBan</span>
       </div>
       <form
         className="login-card"
@@ -327,7 +327,7 @@ function Login({
         }}
       >
         <p className="eyebrow">ПАНЕЛЬ УПРАВЛЕНИЯ</p>
-        <h1>Вход в AntiDDoS</h1>
+        <h1>Вход в LogBan</h1>
         <p className="muted">Статистика, срабатывания и разрешённые адреса.</p>
         <label>
           Пользователь
@@ -632,7 +632,7 @@ function Workspace({
         <a className="brand" href="/">
           A
           <span>
-            AntiDDoS<small>МОНИТОРИНГ И ЗАЩИТА</small>
+            LogBan<small>МОНИТОРИНГ И ЗАЩИТА</small>
           </span>
         </a>
         <nav>
@@ -707,7 +707,7 @@ function Workspace({
         {config?.restart_required === true && (
           <div className="notice">
             Настройки сохранены, но демон пока работает со старой конфигурацией.
-            Применить: <code>sudo systemctl restart antiddos</code>
+            Применить: <code>sudo systemctl restart logban</code>
           </div>
         )}
         {config && config.restart_required === null && (
@@ -1145,7 +1145,7 @@ function Workspace({
             </div>
             <p className="panel-note">
               Создание, смена пароля и удаление — через{" "}
-              <code>antiddos user</code> на сервере. Администратор меняет
+              <code>logban user</code> на сервере. Администратор меняет
               регулярные выражения и whitelist; viewer доступен только для
               просмотра.
             </p>
@@ -1242,7 +1242,7 @@ function HistoryJobs({
             required
             value={directory}
             onChange={(e) => setDirectory(e.target.value)}
-            placeholder="/srv/antiddos-archives"
+            placeholder="/srv/logban-archives"
           />
         </label>
         <label>
@@ -1560,7 +1560,7 @@ function HistoryJobsV2({
             required
             value={directory}
             onChange={(e) => setDirectory(e.target.value)}
-            placeholder="/var/lib/antiddos-history/logs"
+            placeholder="/var/lib/logban-history/logs"
           />
         </label>
         <label>
@@ -1608,14 +1608,14 @@ function HistoryJobsV2({
         UI не выполняет sudo. Если preview сообщает об отказе в доступе,
         выполните staging:{" "}
         <code>
-          sudo install -d -o antiddos-web -g antiddos-web -m 0750
-          /var/lib/antiddos-history/logs/nginx
+          sudo install -d -o logban-web -g logban-web -m 0750
+          /var/lib/logban-history/logs/nginx
         </code>
         , затем{" "}
         <code>
-          sudo rsync -a --chown=antiddos-web:antiddos-web
+          sudo rsync -a --chown=logban-web:logban-web
           /path/to/exported-nginx-archives/
-          /var/lib/antiddos-history/logs/nginx/
+          /var/lib/logban-history/logs/nginx/
         </code>
         .
       </p>
@@ -1999,7 +1999,7 @@ function Blocks({ data, rules, admin, onReconcile, onUnblock }: { data: Dashboar
                   <td>{sourceByRule.get(b.rule) || "источник неизвестен"}</td>
                   <td>{b.rule}</td>
 				  <td>{{dry_run:"Наблюдение",nftables:"Блокировка nftables",iptables:"Блокировка iptables",soft_block:"Проверка CAPTCHA",custom:"Своё действие",manual:"Ручная блокировка",external:"Внешний firewall",observe:"Наблюдение",block:"Блокировка (исторический тип не определён)"}[b.action] || b.action}</td>
-				  <td>{b.origin === "external" ? "Внешний firewall" : "Обнаружение AntiDDoS"}</td>
+				  <td>{b.origin === "external" ? "Внешний firewall" : "Обнаружение LogBan"}</td>
                   <td>{dt(b.started_at)}</td>
                   <td>{dt(b.expires_at)}</td>
                   <td>{Math.max(0, b.expires_at - data.updated_at)} с</td>
@@ -2304,7 +2304,7 @@ function Whitelist({
         nftables: служба сохраняет <code>CAP_NET_ADMIN</code> и блокирует IP на
         портах <code>block_tcp_ports</code>.{" "}
         <a
-          href="https://github.com/it-nsk/antiddos#nftables-blocking-setup"
+          href="https://github.com/it-nsk/logban#nftables-blocking-setup"
           target="_blank"
           rel="noreferrer"
         >
@@ -2317,7 +2317,7 @@ function Whitelist({
         iptables+ipset: служба добавляет IP в свои временные sets и блокирует их
         на портах <code>block_tcp_ports</code>.{" "}
         <a
-          href="https://github.com/it-nsk/antiddos#iptables-ipset-blocking-setup"
+          href="https://github.com/it-nsk/logban#iptables-ipset-blocking-setup"
           target="_blank"
           rel="noreferrer"
         >
@@ -2330,7 +2330,7 @@ function Whitelist({
         CAPTCHA: <code>CAP_NET_ADMIN</code> не используется; нужны checker и
         подключение <code>auth_request</code> в Nginx.{" "}
         <a
-          href="https://github.com/it-nsk/antiddos#soft-block-captcha-setup"
+          href="https://github.com/it-nsk/logban#soft-block-captcha-setup"
           target="_blank"
           rel="noreferrer"
         >
@@ -2381,7 +2381,7 @@ function Whitelist({
     if (
       confirmRealBlocks &&
       !window.confirm(
-        "Включить реальные блокировки? После сохранения и перезапуска AntiDDoS будет блокировать IP в firewall. Продолжить?",
+        "Включить реальные блокировки? После сохранения и перезапуска LogBan будет блокировать IP в firewall. Продолжить?",
       )
     )
       return;
@@ -2435,7 +2435,7 @@ function Whitelist({
       reset(result.config);
       onSaved(result);
       setSaved(true);
-      setMessage("Сохранено. Перезапустите antiddos для применения.");
+      setMessage("Сохранено. Перезапустите logban для применения.");
     } catch (e) {
       report(e);
       setMessage(errText(e));
@@ -2464,7 +2464,7 @@ function Whitelist({
           Есть несохранённые изменения{" "}
           <span>
             Сохраните их внизу страницы, затем выполните{" "}
-            <code>sudo systemctl restart antiddos</code>.
+            <code>sudo systemctl restart logban</code>.
           </span>
         </div>
       )}
@@ -2667,7 +2667,7 @@ function Whitelist({
                 {formatHelp[sourceDraft.format]}{" "}
                 {sourceDraft.format === "nginx_custom" && (
                   <a
-                    href="https://github.com/it-nsk/antiddos#nginx-custom-log-format"
+                    href="https://github.com/it-nsk/logban#nginx-custom-log-format"
                     target="_blank"
                     rel="noreferrer"
                   >
@@ -3378,7 +3378,7 @@ function Whitelist({
             </strong>
             <span>
               После сохранения перезапустите службу командой{" "}
-              <code>sudo systemctl restart antiddos</code>.
+              <code>sudo systemctl restart logban</code>.
             </span>
           </div>
           <button className="primary" disabled={!dirty || busy} onClick={save}>
@@ -3392,9 +3392,9 @@ function Whitelist({
       {message &&
         (saved ? (
           <div className="notice" role="status">
-            <strong>Сохранено.</strong> Перезапустите antiddos для применения:
+            <strong>Сохранено.</strong> Перезапустите logban для применения:
             <br />
-            <code>sudo systemctl restart antiddos</code>
+            <code>sudo systemctl restart logban</code>
           </div>
         ) : (
           <div className="error" role="alert">

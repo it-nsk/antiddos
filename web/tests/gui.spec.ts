@@ -2,7 +2,7 @@ import {test,expect} from '@playwright/test';
 import {readFileSync,writeFileSync,appendFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 const password='test-only-long-password';
-const artifact=process.env.ANTIDDOS_E2E_ARTIFACT||'../runtime/web-e2e';
+const artifact=process.env.LOGBAN_E2E_ARTIFACT||'../runtime/web-e2e';
 const fixturePath=`${artifact}/fixture.json`;
 async function login(page:any,user='admin'){await page.goto('/');await page.getByLabel('Пользователь',{exact:true}).fill(user);await page.getByLabel('Пароль',{exact:true}).fill(password);await page.getByRole('button',{name:'Войти',exact:true}).click();await expect(page.getByRole('heading',{name:/Обзор трафика/})).toBeVisible()}
 test('soft-block checker metrics are separate from detections',async({page})=>{
@@ -107,14 +107,14 @@ test('admin: real daemon stats, graphs, whitelist, restart and users',async({pag
  await expect(page.getByText('Настройки сохранены, но демон пока работает со старой конфигурацией.',{exact:false})).toBeVisible();await page.screenshot({path:`${artifact}/whitelist.png`,fullPage:true});
  await page.getByLabel('Режим блокировки',{exact:true}).selectOption('dry_run');await page.getByRole('button',{name:'Сохранить изменения',exact:true}).click();await expect(page.getByRole('status')).toContainText('Сохранено');config=JSON.parse(readFileSync(fixture.config,'utf8'));expect(config.block_mode).toBe('dry_run');
  process.kill(fixture.harnessPID,'SIGUSR1');await expect(page.getByText('Настройки сохранены, но демон пока работает со старой конфигурацией.',{exact:false})).toHaveCount(0,{timeout:20000});
- await page.getByRole('button',{name:'Выйти',exact:true}).click();await expect(page.getByRole('heading',{name:'Вход в AntiDDoS'})).toBeVisible();expect(errors).toEqual([]);
+ await page.getByRole('button',{name:'Выйти',exact:true}).click();await expect(page.getByRole('heading',{name:'Вход в LogBan'})).toBeVisible();expect(errors).toEqual([]);
 });
 test('viewer: no mutation controls or user list; CLI password change revokes session',async({page})=>{
  test.setTimeout(60000);
  await login(page,'viewer');await expect(page.getByRole('button',{name:/Пользователи/})).toHaveCount(0);
  await page.getByRole('button',{name:/Правила и фильтры/}).click();await page.getByRole('button',{name:/^homepage/}).click();await expect(page.getByLabel('Глобальный IP 1',{exact:true})).toHaveAttribute('readonly','');await expect(page.getByLabel('Регулярное выражение homepage',{exact:true})).toHaveAttribute('readonly','');await expect(page.getByRole('button',{name:'Добавить IP в глобальный whitelist',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'Сохранить изменения',exact:true})).toHaveCount(0);
  const fixture=JSON.parse(readFileSync(fixturePath,'utf8'));execFileSync(fixture.bin,['user','password','--users-db',fixture.users,'--password-stdin','viewer'],{input:'replacement-test-password\n'});
- await expect(page.getByRole('heading',{name:'Вход в AntiDDoS'})).toBeVisible({timeout:20000});
+ await expect(page.getByRole('heading',{name:'Вход в LogBan'})).toBeVisible({timeout:20000});
 });
 test('mobile login and invalid credentials',async({page})=>{await page.setViewportSize({width:390,height:844});await page.goto('/');await page.getByLabel('Пользователь',{exact:true}).fill('admin');await page.getByLabel('Пароль',{exact:true}).fill('incorrect-password');await page.getByRole('button',{name:'Войти',exact:true}).click();await expect(page.getByRole('alert')).toContainText('Неверное имя пользователя или пароль');await page.screenshot({path:`${artifact}/login-mobile.png`,fullPage:true})});
 

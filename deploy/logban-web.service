@@ -1,18 +1,18 @@
 [Unit]
-Description=AntiDDoS local web interface
-After=antiddos.service
-Wants=antiddos.service
+Description=LogBan local web interface
+After=logban.service
+Wants=logban.service
 
 [Service]
 Type=simple
-User=antiddos-web
-Group=antiddos-web
-SupplementaryGroups=antiddos
-Environment=ANTIDDOS_WEB_HISTORY_AUTO=1
-Environment=ANTIDDOS_WEB_LISTEN=127.0.0.1:8080
-Environment=ANTIDDOS_WEB_ORIGIN=http://127.0.0.1:8080
-EnvironmentFile=-/etc/default/antiddos-web
-ExecStart=/usr/local/bin/antiddos web --listen ${ANTIDDOS_WEB_LISTEN} --origin ${ANTIDDOS_WEB_ORIGIN}
+User=logban-web
+Group=logban-web
+SupplementaryGroups=logban
+Environment=LOGBAN_WEB_HISTORY_AUTO=1
+Environment=LOGBAN_WEB_LISTEN=127.0.0.1:8080
+Environment=LOGBAN_WEB_ORIGIN=http://127.0.0.1:8080
+EnvironmentFile=-/etc/default/logban-web
+ExecStart=/usr/local/bin/logban web --listen ${LOGBAN_WEB_LISTEN} --origin ${LOGBAN_WEB_ORIGIN}
 Restart=on-failure
 RestartSec=2s
 TimeoutStopSec=10s
@@ -25,7 +25,7 @@ ProtectHome=true
 ProtectSystem=strict
 # Historical publication writes SQLite WAL/SHM files into the daemon's
 # database directory. The web process still has no firewall or log authority.
-ReadWritePaths=/var/lib/antiddos
+ReadWritePaths=/var/lib/logban
 ProtectKernelTunables=true
 ProtectControlGroups=true
 ProtectKernelLogs=true
@@ -34,7 +34,7 @@ RestrictSUIDSGID=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 IPAddressDeny=any
 IPAddressAllow=localhost
-StateDirectory=antiddos-web
+StateDirectory=logban-web
 StateDirectoryMode=0770
 
 [Install]

@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/config"
-	"github.com/it-nsk/antiddos/internal/storage"
+	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/storage"
 )
 
 func TestOneLineResponseTimePublishedToDashboard(t *testing.T) {

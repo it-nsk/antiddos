@@ -17,7 +17,7 @@ try {
   const first = await page.goto(url);
   if (first.status() !== 429) throw Error(`expected CAPTCHA, got ${first.status()}`);
   await page.getByText('Verified', { exact: true }).waitFor();
-  const verification = page.waitForResponse(r => r.url() === base + '/__antiddos/verify');
+  const verification = page.waitForResponse(r => r.url() === base + '/__logban/verify');
   const landing = page.waitForResponse(r => r.request().isNavigationRequest());
   await page.locator('button[type=submit]').click();
   const verified = await verification;
@@ -29,7 +29,7 @@ try {
   }
   await page.waitForURL(url);
 
-  const cookie = (await context.cookies()).find(c => c.name === '__Host-antiddos_pass');
+  const cookie = (await context.cookies()).find(c => c.name === '__Host-logban_pass');
   if (!cookie?.secure || !cookie.httpOnly) throw Error('missing secure pass cookie');
   const repeat = await page.reload();
   if (repeat.status() !== 200) throw Error(`repeat returned ${repeat.status()}`);

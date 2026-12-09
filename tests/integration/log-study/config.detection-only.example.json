@@ -2,7 +2,7 @@
   "start_position": "beginning",
   "block_mode": "dry_run",
   "block_duration": "1m",
-  "database_path": "/tmp/antiddos-log-study.sqlite",
+  "database_path": "/tmp/logban-log-study.sqlite",
   "log_sources": {
     "nginx_bgt_access": {
       "path": "/home/semyon/Downloads/bgtweb_logs/bgtweb_logs/nginx/bgtweb_access.log",

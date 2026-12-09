@@ -270,7 +270,7 @@ func TestNFTablesInitializeRefusesUnownedTable(t *testing.T) {
 		}
 		return nil, nil
 	}}
-	if err := nftAction.Initialize(context.Background()); err == nil || !strings.Contains(err.Error(), "not marked as AntiDDoS-owned") {
+	if err := nftAction.Initialize(context.Background()); err == nil || !strings.Contains(err.Error(), "not marked as LogBan-owned") {
 		t.Fatalf("Initialize error = %v, want unowned-table rejection", err)
 	}
 }

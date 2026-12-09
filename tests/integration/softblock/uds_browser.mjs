@@ -17,7 +17,7 @@ try {
     if (response.status() !== 429) throw Error(`challenge status ${response.status()} for ${path}`);
     await page.locator('altcha-widget').waitFor();
     await page.getByText('Verified', {exact:true}).waitFor({timeout:30000});
-    const verification = page.waitForResponse(r => r.url().includes('/__antiddos/verify'));
+    const verification = page.waitForResponse(r => r.url().includes('/__logban/verify'));
     await page.locator('button[type=submit]').click();
     const verified = await verification;
     if (verified.status() !== 303) throw Error(`verify status ${verified.status()} for ${path}`);
@@ -25,7 +25,7 @@ try {
     const body = await page.locator('body').innerText();
     if (!body.includes(expectedBody)) throw Error(`protected upstream not reached for ${path}: ${body}`);
     const cookies = await context.cookies();
-    const pass = cookies.find(c => c.name === '__Host-antiddos_pass');
+    const pass = cookies.find(c => c.name === '__Host-logban_pass');
     if (!pass?.secure || !pass.httpOnly) throw Error(`pass cookie flags invalid for ${path}`);
     const result = {status:response.status(), verify:verified.status(), final:page.url(), pass_secure:pass.secure, pass_httpOnly:pass.httpOnly};
     await context.close();

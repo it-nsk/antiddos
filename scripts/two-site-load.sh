@@ -7,8 +7,8 @@ set -Euo pipefail
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 command_name="${1:-help}"
 argument="${2:-}"
-config=/etc/antiddos/config.json
-binary=/usr/local/bin/antiddos
+config=/etc/logban/config.json
+binary=/usr/local/bin/logban
 hosts=(bgt.my bgt2.test)
 # Use a fresh benchmark subnet on every invocation. Soft decisions are
 # intentionally persisted in SQLite, so reusing a source IP would make a
@@ -45,10 +45,10 @@ request(){
 validate(){
     local expected=${1:-}
     require_commands
-    [[ -x "$binary" && -r "$config" ]] || fail "AntiDDoS binary/config is unavailable"
+    [[ -x "$binary" && -r "$config" ]] || fail "LogBan binary/config is unavailable"
     jq -e '
-      .log_sources.bgt_access.path == "/var/log/nginx/bgtweb_antiddos.log" and
-      .log_sources.bgt2_access.path == "/var/log/nginx/bgt2_antiddos.log" and
+      .log_sources.bgt_access.path == "/var/log/nginx/bgtweb_logban.log" and
+      .log_sources.bgt2_access.path == "/var/log/nginx/bgt2_logban.log" and
       .soft_block.sites.bgt.hosts == ["bgt.my"] and
       .soft_block.sites.bgt.log_sources == ["bgt_access"] and
       .soft_block.sites.bgt2.hosts == ["bgt2.test"] and
@@ -57,9 +57,9 @@ validate(){
     if [[ -n "$expected" ]]; then
         [[ "$(jq -r .block_mode "$config")" == "$expected" ]] || fail "expected block_mode=$expected"
     fi
-    systemctl is-active --quiet antiddos.service || fail "antiddos.service is not active"
+    systemctl is-active --quiet logban.service || fail "logban.service is not active"
     if jq -e '.block_mode == "soft_block" or (.block_mode == "hybrid" and any(.engine.rules[]; .action == "soft_block"))' "$config" >/dev/null; then
-        systemctl is-active --quiet antiddos-challenge.service || fail "challenge checker is not active"
+        systemctl is-active --quiet logban-challenge.service || fail "challenge checker is not active"
     fi
     nginx -t >/dev/null
     for host in "${hosts[@]}"; do
@@ -68,10 +68,10 @@ validate(){
 }
 validate_independent(){
     require_commands
-    [[ -x "$binary" && -r "$config" ]] || fail "AntiDDoS binary/config is unavailable"
+    [[ -x "$binary" && -r "$config" ]] || fail "LogBan binary/config is unavailable"
     jq -e '
       .block_mode == "hybrid" and
-      .log_sources.bgt_access.path == "/var/log/nginx/bgtweb_antiddos.log" and
+      .log_sources.bgt_access.path == "/var/log/nginx/bgtweb_logban.log" and
       .log_sources.bgt2_access.path == "/var/log/nginx/bgt2_access.log" and
       .soft_block.sites.bgt.hosts == ["bgt.my"] and
       .soft_block.sites.bgt.log_sources == ["bgt_access"] and
@@ -81,8 +81,8 @@ validate_independent(){
       any(.engine.rules[]; .log_source == "bgt2_access" and .action == "dry_run") and
       (all(.engine.rules[] | select(.log_source == "bgt2_access"); .action == "dry_run"))
     ' "$config" >/dev/null || fail "config does not match the independent hybrid profile"
-    systemctl is-active --quiet antiddos.service || fail "antiddos.service is not active"
-    systemctl is-active --quiet antiddos-challenge.service || fail "challenge checker is not active"
+    systemctl is-active --quiet logban.service || fail "logban.service is not active"
+    systemctl is-active --quiet logban-challenge.service || fail "challenge checker is not active"
     nginx -t >/dev/null
     for host in "${hosts[@]}"; do
         [[ "$(curl --noproxy '*' -ksS --max-time 5 --resolve "$host:443:127.0.0.1" -o /dev/null -w '%{http_code}' "https://$host/")" =~ ^(200|301|302|404)$ ]] || fail "$host baseline request failed"
@@ -112,7 +112,7 @@ hard_probe(){
 }
 nft_contains(){
     local source=$1
-    nft list set inet antiddos blocked_ipv4 2>/dev/null | grep -Eq "(^|[[:space:],{])${source}([[:space:],}]|$)"
+    nft list set inet logban blocked_ipv4 2>/dev/null | grep -Eq "(^|[[:space:],{])${source}([[:space:],}]|$)"
 }
 rapid_expect(){
     local index=$1 expected=$2 host=${hosts[$1]} source=${hard_ips[$1]} status= pid_list=()
@@ -174,8 +174,8 @@ case "$command_name" in
     ;;
   fault-checker)
     require_root; validate "${argument:-hybrid}"
-    systemctl stop antiddos-challenge.service
-    trap 'systemctl start antiddos-challenge.service; cleanup' EXIT
+    systemctl stop logban-challenge.service
+    trap 'systemctl start logban-challenge.service; cleanup' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
     for host in "${hosts[@]}"; do
@@ -183,13 +183,13 @@ case "$command_name" in
       printf '%s with checker stopped: HTTP %s (fail-open application response expected)\n' "$host" "$code"
       [[ "$code" != 429 && "$code" != 500 && "$code" != 502 && "$code" != 503 && "$code" != 504 ]] || fail "$host did not fail open"
     done
-    systemctl start antiddos-challenge.service
+    systemctl start logban-challenge.service
     trap cleanup EXIT
     ;;
   soak)
     require_root; duration=${argument:-3600}; [[ "$duration" =~ ^[0-9]+$ ]] || fail "duration must be seconds"
     validate hybrid
-    stamp=$(date +%Y%m%d-%H%M%S); out_dir="/var/log/antiddos/two-site-soak-$stamp"; install -d -m 0750 "$out_dir"
+    stamp=$(date +%Y%m%d-%H%M%S); out_dir="/var/log/logban/two-site-soak-$stamp"; install -d -m 0750 "$out_dir"
     printf 'timestamp,host,kind,requests,last_http\n' >"$out_dir/events.csv"
     printf 'timestamp,service,pid,rss_kb,restarts\n' >"$out_dir/resources.csv"
     end=$((SECONDS+duration)); cycle=0; background_rps=10
@@ -212,7 +212,7 @@ case "$command_name" in
       if ((cycle % 120 == 1)); then
         for i in 0 1; do hard_probe "$i" >>"$out_dir/probes.log" 2>&1 || true; done
       fi
-      for service in antiddos antiddos-challenge antiddos-web; do
+      for service in logban logban-challenge logban-web; do
         pid=$(systemctl show "$service.service" -p MainPID --value 2>/dev/null || printf 0)
         restarts=$(systemctl show "$service.service" -p NRestarts --value 2>/dev/null || printf 0)
         rss=0
@@ -225,7 +225,7 @@ case "$command_name" in
       sleep 1
     done
     "$binary" monitor --once --limit 2000 >"$out_dir/monitor-final.txt" 2>&1 || true
-    systemctl show antiddos.service antiddos-challenge.service antiddos-web.service -p ActiveState -p MainPID -p NRestarts >"$out_dir/services-final.txt"
+    systemctl show logban.service logban-challenge.service logban-web.service -p ActiveState -p MainPID -p NRestarts >"$out_dir/services-final.txt"
     jq '{block_mode,block_duration,log_sources,engine,soft_block}' "$config" >"$out_dir/config.json"
     printf 'Soak finished. Artifacts: %s\n' "$out_dir"
     ;;

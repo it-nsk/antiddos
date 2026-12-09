@@ -14,7 +14,7 @@ class UnixHTTP(http.client.HTTPConnection):
     def connect(self):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(10)
-        self.sock.connect("/run/antiddos/web.sock")
+        self.sock.connect("/run/logban/web.sock")
 
 
 def api(method, path, body=None):
@@ -35,14 +35,14 @@ def command(*args):
     return subprocess.check_output(args, text=True)
 
 
-with open('/etc/antiddos/config.json') as f:
+with open('/etc/logban/config.json') as f:
     config = json.load(f)
 assert config['block_mode'] == 'nftables', 'this live test requires nftables mode'
 rule = next(r['id'] for r in config['engine']['rules'] if r.get('enabled', True))
 database = config['database_path']
 original = api('GET', '/v1/config')['config']
 original_rule = next(r for r in original['rules'] if r['id'] == rule)['ignore_ips']
-pid = command('systemctl', 'show', 'antiddos', '-p', 'MainPID', '--value').strip()
+pid = command('systemctl', 'show', 'logban', '-p', 'MainPID', '--value').strip()
 
 
 def count():
@@ -51,7 +51,7 @@ def count():
 
 
 def present():
-    return ADDRESS in command('nft', 'list', 'set', 'inet', 'antiddos', 'blocked_ipv4')
+    return ADDRESS in command('nft', 'list', 'set', 'inet', 'logban', 'blocked_ipv4')
 
 
 assert count() == 0 and not present(), 'test address already in use; refusing'
@@ -76,11 +76,11 @@ try:
         save(original['ignore_ips'] + ([ADDRESS] if scope == 'global' else []),
              original_rule + ([ADDRESS] if scope == 'rule' else []))
         assert not present() and count() == 0, f'{scope} whitelist did not remove ban'
-        assert command('systemctl', 'show', 'antiddos', '-p', 'MainPID', '--value').strip() == pid, 'daemon restarted'
+        assert command('systemctl', 'show', 'logban', '-p', 'MainPID', '--value').strip() == pid, 'daemon restarted'
         print(f'PASS: {scope} whitelist API removes live firewall and SQLite ban without restart', flush=True)
         save(original['ignore_ips'], original_rule)
 finally:
     try:
-        command('/usr/local/bin/antiddos', 'unblock', ADDRESS)
+        command('/usr/local/bin/logban', 'unblock', ADDRESS)
     finally:
         save(original['ignore_ips'], original_rule)

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/request"
+	"github.com/it-nsk/logban/internal/request"
 )
 
 const (
@@ -119,7 +119,7 @@ func NewWithOriginRequirement(format, logFormat string, required bool) (Parser, 
 			return nil, fmt.Errorf("log_format is only valid for %s", FormatNginxCustom)
 		}
 		if required {
-			return nil, fmt.Errorf("soft-block sources require nginx_custom with $antiddos_response_origin")
+			return nil, fmt.Errorf("soft-block sources require nginx_custom with $logban_response_origin")
 		}
 		return nginxCombinedParser{}, nil
 	case FormatNginxCustom:
@@ -130,7 +130,7 @@ func NewWithOriginRequirement(format, logFormat string, required bool) (Parser, 
 		custom := compiled.(*customNginxParser)
 		if required {
 			if _, ok := custom.fields["response_origin"]; !ok {
-				return nil, fmt.Errorf("soft-block log_format must include $antiddos_response_origin")
+				return nil, fmt.Errorf("soft-block log_format must include $logban_response_origin (legacy $antiddos_response_origin is also accepted)")
 			}
 			custom.requireOrigin = true
 		}
@@ -242,7 +242,7 @@ func (parser *customNginxParser) Parse(line string) (request.Event, error) {
 		return request.Event{}, err
 	}
 	if parser.requireOrigin && event.ResponseOrigin != "application" && event.ResponseOrigin != "challenge" && event.ResponseOrigin != "service" {
-		return request.Event{}, fmt.Errorf("invalid or missing $antiddos_response_origin %q", event.ResponseOrigin)
+		return request.Event{}, fmt.Errorf("invalid or missing response-origin variable %q", event.ResponseOrigin)
 	}
 	return event, nil
 }
@@ -335,7 +335,7 @@ func normalizedField(variable string) string {
 		return "bytes_sent"
 	case "http_user_agent":
 		return "http_user_agent"
-	case "antiddos_response_origin":
+	case "logban_response_origin", "antiddos_response_origin":
 		return "response_origin"
 	default:
 		return ""

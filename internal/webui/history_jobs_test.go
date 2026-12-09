@@ -3,7 +3,7 @@ package webui
 import (
 	"context"
 	"encoding/json"
-	"github.com/it-nsk/antiddos/internal/configservice"
+	"github.com/it-nsk/logban/internal/configservice"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/history"
-	"github.com/it-nsk/antiddos/internal/webauth"
+	"github.com/it-nsk/logban/internal/history"
+	"github.com/it-nsk/logban/internal/webauth"
 )
 
 func TestManagedHistoryRequiresCompleteBoundary(t *testing.T) {

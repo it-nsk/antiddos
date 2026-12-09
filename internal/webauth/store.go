@@ -20,7 +20,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-const DefaultPath = "/var/lib/antiddos-web/users.sqlite"
+const DefaultPath = "/var/lib/logban-web/users.sqlite"
 const SessionTTL = 8 * time.Hour
 const IdleTTL = 30 * time.Minute
 const RememberSessionTTL = 30 * 24 * time.Hour

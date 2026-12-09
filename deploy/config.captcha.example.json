@@ -3,10 +3,10 @@
     "web": {
       "path": "/var/log/nginx/example-access.log",
       "format": "nginx_custom",
-      "log_format": "$remote_addr [$time_local] \"$request\" $status $body_bytes_sent \"$http_referer\" \"$http_user_agent\" $antiddos_response_origin"
+      "log_format": "$remote_addr [$time_local] \"$request\" $status $body_bytes_sent \"$http_referer\" \"$http_user_agent\" $logban_response_origin"
     }
   },
-  "database_path": "/var/lib/antiddos/antiddos.sqlite",
+  "database_path": "/var/lib/logban/logban.sqlite",
   "start_position": "end",
   "block_mode": "hybrid",
   "block_duration": "2m",

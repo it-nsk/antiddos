@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/parser"
+	"github.com/it-nsk/logban/internal/parser"
 )
 
 func TestPreviewStreamsGzipAndUsesNaturalRotationOrder(t *testing.T) {

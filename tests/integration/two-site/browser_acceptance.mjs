@@ -26,7 +26,7 @@ try {
     page.locator('button[type=submit]').click()
   ]);
   const cookies=await context.cookies();
-  const pass=cookies.find(c=>c.name==='__Host-antiddos_pass');
+  const pass=cookies.find(c=>c.name==='__Host-logban_pass');
   if(!pass?.secure||!pass.httpOnly) throw new Error('valid Secure/HttpOnly pass cookie was not set');
   const bypass=[];
   for(let i=0;i<10;i++){

@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/challenge"
-	"github.com/it-nsk/antiddos/internal/softfeed"
+	"github.com/it-nsk/logban/internal/challenge"
+	"github.com/it-nsk/logban/internal/softfeed"
 )
 
 func main() {

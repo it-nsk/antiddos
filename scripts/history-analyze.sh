@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-readonly default_config=/etc/antiddos/config.json
-readonly default_binary=/usr/local/bin/antiddos
-readonly default_output_root=/var/lib/antiddos-history
-readonly default_users_db=/var/lib/antiddos-web/users.sqlite
-readonly default_daemon_user=antiddos
-readonly default_web_user=antiddos-web
-readonly default_unit_prefix=antiddos-history
+readonly default_config=/etc/logban/config.json
+readonly default_binary=/usr/local/bin/logban
+readonly default_output_root=/var/lib/logban-history
+readonly default_users_db=/var/lib/logban-web/users.sqlite
+readonly default_daemon_user=logban
+readonly default_web_user=logban-web
+readonly default_unit_prefix=logban-history
 
 config=$default_config
 binary=$default_binary
@@ -39,10 +39,10 @@ Options:
   --nginx-source ID     source ID in config (normally not needed)
   --ssh-source ID       source ID in config (normally not needed)
   --output-root PATH    directory that retains timestamped analysis runs
-  --binary PATH         antiddos binary
+  --binary PATH         logban binary
   --users-db PATH       reuse this UI users database
-  --daemon-user USER    analysis process user (default: antiddos)
-  --web-user USER       historical UI process user (default: antiddos-web)
+  --daemon-user USER    analysis process user (default: logban)
+  --web-user USER       historical UI process user (default: logban-web)
   --unit-prefix NAME    transient systemd unit prefix
   --no-web              analyze only; do not use systemd or start a UI
   -h, --help            show this help
@@ -453,6 +453,6 @@ echo
 echo "Historical analysis is ready."
 echo "Run directory: $run_dir"
 echo "Historical UI: http://127.0.0.1:$web_port"
-echo "Live antiddos services were not stopped or modified."
+echo "Live logban services were not stopped or modified."
 echo "In the UI, clear 'Сейчас' and select the original log dates."
 echo "Stop only history: systemctl stop $web_unit $daemon_unit"

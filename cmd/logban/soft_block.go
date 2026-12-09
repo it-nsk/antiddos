@@ -13,16 +13,16 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/it-nsk/antiddos/internal/action"
-	"github.com/it-nsk/antiddos/internal/challenge"
-	"github.com/it-nsk/antiddos/internal/config"
-	"github.com/it-nsk/antiddos/internal/softfeed"
-	"github.com/it-nsk/antiddos/internal/storage"
+	"github.com/it-nsk/logban/internal/action"
+	"github.com/it-nsk/logban/internal/challenge"
+	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/softfeed"
+	"github.com/it-nsk/logban/internal/storage"
 )
 
 func softBlockCommand(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: antiddos soft-block doctor|prepare-v0.4-rollback|migrate-from-nftables [OPTIONS]")
+		return errors.New("usage: logban soft-block doctor|prepare-v0.4-rollback|migrate-from-nftables [OPTIONS]")
 	}
 	switch args[0] {
 	case "doctor":
@@ -32,7 +32,7 @@ func softBlockCommand(ctx context.Context, args []string, out io.Writer) error {
 	case "migrate-from-nftables":
 		return migrateFromNFTables(ctx, args[1:], out)
 	default:
-		return errors.New("usage: antiddos soft-block doctor|prepare-v0.4-rollback|migrate-from-nftables [OPTIONS]")
+		return errors.New("usage: logban soft-block doctor|prepare-v0.4-rollback|migrate-from-nftables [OPTIONS]")
 	}
 }
 
@@ -41,9 +41,9 @@ func migrateFromNFTables(ctx context.Context, args []string, out io.Writer) erro
 	confirmedStopped := false
 	f := flag.NewFlagSet("soft-block migrate-from-nftables", flag.ContinueOnError)
 	f.SetOutput(out)
-	f.StringVar(&configFile, "config", configFile, "AntiDDoS configuration already changed to soft_block")
+	f.StringVar(&configFile, "config", configFile, "LogBan configuration already changed to soft_block")
 	f.StringVar(&nftBinary, "nft-binary", nftBinary, "nft executable")
-	f.BoolVar(&confirmedStopped, "confirm-daemon-stopped", false, "confirm the AntiDDoS daemon is stopped for offline migration")
+	f.BoolVar(&confirmedStopped, "confirm-daemon-stopped", false, "confirm the LogBan daemon is stopped for offline migration")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -51,7 +51,7 @@ func migrateFromNFTables(ctx context.Context, args []string, out io.Writer) erro
 		return fmt.Errorf("unexpected arguments: %v", f.Args())
 	}
 	if !confirmedStopped {
-		return errors.New("--confirm-daemon-stopped is required; stop antiddos before firewall migration")
+		return errors.New("--confirm-daemon-stopped is required; stop logban before firewall migration")
 	}
 	cfg, err := config.Load(configFile)
 	if err != nil {
@@ -79,7 +79,7 @@ func migrateFromNFTables(ctx context.Context, args []string, out io.Writer) erro
 			return fmt.Errorf("validate owned firewall before migration: %w", err)
 		}
 		if !present {
-			return errors.New("AntiDDoS nftables table is absent and no prior validated migration is recorded")
+			return errors.New("LogBan nftables table is absent and no prior validated migration is recorded")
 		}
 		if err := store.MarkNFTMigrationPending(ctx); err != nil {
 			return err
@@ -102,7 +102,7 @@ func softBlockDoctor(ctx context.Context, args []string, out io.Writer) error {
 	feedSocket, checkSocket, nginxBinary, nginxConfig := softfeed.DefaultSocketPath, challenge.DefaultCheckSocketPath, "nginx", ""
 	f := flag.NewFlagSet("soft-block doctor", flag.ContinueOnError)
 	f.SetOutput(out)
-	f.StringVar(&configFile, "config", configFile, "AntiDDoS configuration file")
+	f.StringVar(&configFile, "config", configFile, "LogBan configuration file")
 	f.StringVar(&siteID, "site", "", "configured soft-block site ID")
 	f.StringVar(&feedSocket, "feed-socket", feedSocket, "daemon decision feed Unix socket")
 	f.StringVar(&checkSocket, "check-socket", checkSocket, "challenge/check Unix socket")
@@ -151,7 +151,7 @@ func prepareV04Rollback(args []string, out io.Writer) error {
 	configFile, outputFile := configPath(), ""
 	f := flag.NewFlagSet("soft-block prepare-v0.4-rollback", flag.ContinueOnError)
 	f.SetOutput(out)
-	f.StringVar(&configFile, "config", configFile, "current AntiDDoS configuration file")
+	f.StringVar(&configFile, "config", configFile, "current LogBan configuration file")
 	f.StringVar(&outputFile, "output", outputFile, "new rollback configuration file (preview when omitted)")
 	if err := f.Parse(args); err != nil {
 		return err

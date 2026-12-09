@@ -1,5 +1,5 @@
 {
-  "database_path": "/var/lib/antiddos/antiddos.sqlite",
+  "database_path": "/var/lib/logban/logban.sqlite",
   "start_position": "end",
   "block_mode": "dry_run",
   "block_tcp_ports": [80, 443],

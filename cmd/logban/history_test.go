@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/action"
-	"github.com/it-nsk/antiddos/internal/config"
-	"github.com/it-nsk/antiddos/internal/storage"
+	"github.com/it-nsk/logban/internal/action"
+	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/storage"
 )
 
 func TestHistoryRunUsesConfiguredRulesAndRecordsBackdatedDetections(t *testing.T) {
@@ -106,7 +106,7 @@ func TestHistoryRunUsesConfiguredRulesAndRecordsBackdatedDetections(t *testing.T
 	if observations != 1 {
 		t.Fatalf("historical observations after rerun=%d", observations)
 	}
-	leftovers, err := filepath.Glob(filepath.Join(root, ".antiddos-history-result-*"))
+	leftovers, err := filepath.Glob(filepath.Join(root, ".logban-history-result-*"))
 	if err != nil || len(leftovers) != 0 {
 		t.Fatalf("temporary results = %v, %v", leftovers, err)
 	}

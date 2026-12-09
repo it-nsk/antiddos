@@ -16,7 +16,7 @@ try {
   await Promise.all([page.waitForNavigation({waitUntil:'domcontentloaded',timeout:15000}),page.locator('button[type=submit]').click()]);
   if (page.url() !== 'https://bgt.my/captcha-demo') throw new Error(`unexpected return URL ${page.url()}`);
   const cookies = await context.cookies();
-  if (!cookies.some(c=>c.name==='__Host-antiddos_pass'&&c.secure&&c.httpOnly)) throw new Error('no valid pass cookie');
+  if (!cookies.some(c=>c.name==='__Host-logban_pass'&&c.secure&&c.httpOnly)) throw new Error('no valid pass cookie');
   const results = await page.evaluate(async()=>{
     const samples=[];
     for(let i=0;i<20;i++){

@@ -46,11 +46,11 @@ try {
     page = await context.newPage();
     page.on('request', request => { const url = request.url(); if ((url.startsWith('http://') || url.startsWith('https://')) && !url.startsWith(`https://example.test:${port}/`)) externalRequests.push(url); });
     const start = performance.now();
-    const response = await page.goto(`https://example.test:${port}/__antiddos/challenge`, { waitUntil: 'domcontentloaded' });
+    const response = await page.goto(`https://example.test:${port}/__logban/challenge`, { waitUntil: 'domcontentloaded' });
     if (response.status() !== 200) throw new Error(`challenge GET returned ${response.status()}`);
     await page.locator('altcha-widget').waitFor();
     await page.getByText('Verified', { exact: true }).waitFor({ timeout: 20000 });
-    const verifyResponsePromise = page.waitForResponse(response => response.url().includes('/__antiddos/verify'));
+    const verifyResponsePromise = page.waitForResponse(response => response.url().includes('/__logban/verify'));
     await page.locator('button[type=submit]').click();
     const verifyResponse = await verifyResponsePromise;
     if (verifyResponse.status() !== 303) throw new Error(`verify returned ${verifyResponse.status()}: ${(await verifyResponse.text()).slice(0, 300)}`);
@@ -61,8 +61,8 @@ try {
   }
   if (externalRequests.length) throw new Error(`widget attempted external requests: ${externalRequests.join(', ')}`);
   const cookies = await context.cookies();
-  const session = cookies.find(cookie => cookie.name === '__Host-antiddos_challenge');
-  const pass = cookies.find(cookie => cookie.name === '__Host-antiddos_pass');
+  const session = cookies.find(cookie => cookie.name === '__Host-logban_challenge');
+  const pass = cookies.find(cookie => cookie.name === '__Host-logban_pass');
   if (!session?.secure || !session.httpOnly || !pass?.secure || !pass.httpOnly) throw new Error('Secure/HttpOnly browser or pass cookie missing');
   const sortedSamples = [...samples].sort((a, b) => a - b);
   const p95 = sortedSamples[Math.ceil(sortedSamples.length * 0.95) - 1];

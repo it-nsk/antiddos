@@ -5,9 +5,9 @@ set -Eeuo pipefail
 # never opens SSH connections, probes ports, or sends traffic to other hosts.
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 duration=${1:-3600}
-config=/etc/antiddos/config.json
-backup=/etc/antiddos/config.json.security-soak-backup
-log_dir=/var/log/antiddos/security-soak
+config=/etc/logban/config.json
+backup=/etc/logban/config.json.security-soak-backup
+log_dir=/var/log/logban/security-soak
 error_log=$log_dir/nginx-error.log
 ssh_log=$log_dir/ssh-auth.log
 netfilter_log=$log_dir/netfilter.log
@@ -26,7 +26,7 @@ cleanup(){
   trap - EXIT INT TERM
   if [[ -f "$backup" ]]; then
     install -o root -g root -m 0644 "$backup" "$config"
-    systemctl restart antiddos.service >/dev/null 2>&1 || true
+    systemctl restart logban.service >/dev/null 2>&1 || true
     rm -f "$backup"
   fi
   printf 'Security log soak finished (exit=%s). Logs remain in %s\n' "$status" "$log_dir"
@@ -52,7 +52,7 @@ jq --arg error "$error_log" --arg ssh "$ssh_log" --arg net "$netfilter_log" '
 ' "$config" >"$config_tmp"
 install -o root -g root -m 0644 "$config_tmp" "$config"
 rm -f "$config_tmp"
-systemctl restart antiddos.service
+systemctl restart logban.service
 
 printf 'Security log soak running for %ss; generated sources: bgt_error, ssh_auth, netfilter\n' "$duration"
 end=$((SECONDS+duration)); tick=0

@@ -1,5 +1,5 @@
 {
-  "database_path": "/var/lib/antiddos/docker-host.sqlite",
+  "database_path": "/var/lib/logban/docker-host.sqlite",
   "start_position": "end",
   "block_mode": "dry_run",
   "log_sources": {

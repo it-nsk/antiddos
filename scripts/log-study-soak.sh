@@ -6,15 +6,15 @@ duration=${1:-3600}
 [[ "$duration" =~ ^[0-9]+$ && "$duration" -gt 0 ]] || { echo 'duration must be positive seconds'; exit 1; }
 command -v jq >/dev/null || { echo 'jq is required'; exit 1; }
 
-config=/etc/antiddos/config.json
+config=/etc/logban/config.json
 stamp=$(date +%Y%m%d-%H%M%S)
-root=/var/log/antiddos/log-study-soak-$stamp
+root=/var/log/logban/log-study-soak-$stamp
 mkdir -p "$root"/nginx "$root"/system
-chown -R antiddos:antiddos "$root"
+chown -R logban:logban "$root"
 chmod 0750 "$root" "$root"/nginx "$root"/system
 for f in bgtweb_access.log bgtweb_all_access.log error.log; do touch "$root/nginx/$f"; done
 for f in auth.log kern.log; do touch "$root/system/$f"; done
-chown -R antiddos:antiddos "$root"; chmod 0640 "$root"/nginx/* "$root"/system/*
+chown -R logban:logban "$root"; chmod 0640 "$root"/nginx/* "$root"/system/*
 
 backup="$root/config.before.json"
 cp -a "$config" "$backup"
@@ -23,14 +23,14 @@ cleanup(){
   trap - EXIT INT TERM
   [[ -n "${sampler:-}" ]] && kill "$sampler" 2>/dev/null || true
   install -o root -g root -m 0644 "$backup" "$config" 2>/dev/null || true
-  systemctl restart antiddos.service >/dev/null 2>&1 || true
+  systemctl restart logban.service >/dev/null 2>&1 || true
   {
     echo "started=$started"; echo "finished=$(date --iso-8601=seconds)"; echo "duration=$duration"; echo "output=$root"
     echo; echo 'event_lines:'
     for f in "$root"/nginx/* "$root"/system/*; do printf '%s=%s\n' "$(basename "$f")" "$(wc -l <"$f")"; done
     echo; echo 'detections:'
-    journalctl -u antiddos --since "$started" --no-pager 2>/dev/null | grep 'request pattern detected' | sed -E 's/.*rule=([^ ]+).*group_value=([^ ]+).*count=([^ ]+).*/rule=\1 ip=\2 count=\3/' | sort | uniq -c || true
-    echo; echo 'service:'; systemctl is-active antiddos.service || true
+    journalctl -u logban --since "$started" --no-pager 2>/dev/null | grep 'request pattern detected' | sed -E 's/.*rule=([^ ]+).*group_value=([^ ]+).*count=([^ ]+).*/rule=\1 ip=\2 count=\3/' | sort | uniq -c || true
+    echo; echo 'service:'; systemctl is-active logban.service || true
   } | tee "$root/summary.txt"
   echo "Soak finished (exit=$status). Output: $root"
   exit "$status"
@@ -47,14 +47,14 @@ jq --arg a "$root/nginx/bgtweb_access.log" --arg all "$root/nginx/bgtweb_all_acc
   .log_sources.netfilter={path:$n,format:"netfilter_log"}
 ' "$config" >"$tmp"
 install -o root -g root -m 0644 "$tmp" "$config"
-systemctl restart antiddos.service
-systemctl is-active --quiet antiddos.service
+systemctl restart logban.service
+systemctl is-active --quiet logban.service
 started=$(date --iso-8601=seconds)
 sampler=''
 (
   while :; do
     printf '\n[%s]\n' "$(date --iso-8601=seconds)"
-    /usr/local/bin/antiddos monitor --once --limit 1000 2>&1 || true
+    /usr/local/bin/logban monitor --once --limit 1000 2>&1 || true
     sleep 30
   done
 ) >>"$root/monitor.log" 2>&1 &

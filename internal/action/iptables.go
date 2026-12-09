@@ -153,7 +153,7 @@ func (iptables *IPTables) Remove(ctx context.Context, ip netip.Addr) Result {
 }
 
 // Initialize creates namespaced ipsets and inserts only rules tagged as owned
-// by AntiDDoS. Existing foreign rules are never modified or flushed.
+// by LogBan. Existing foreign rules are never modified or flushed.
 func (iptables *IPTables) Initialize(ctx context.Context) error {
 	if iptables == nil {
 		return fmt.Errorf("iptables action is not configured")

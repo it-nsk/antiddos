@@ -3,14 +3,14 @@ set -Eeuo pipefail
 
 duration_seconds="${1:-3600}"
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
-config_file=/etc/antiddos/config.json
-binary=/usr/local/bin/antiddos
-service=antiddos.service
-checker_service=antiddos-challenge.service
-web_service=antiddos-web.service
-feed_socket=/run/antiddos-soft-feed/feed.sock
-check_socket=/run/antiddos-challenge-check/check.sock
-run_lock=/run/antiddos-hybrid-soak.lock
+config_file=/etc/logban/config.json
+binary=/usr/local/bin/logban
+service=logban.service
+checker_service=logban-challenge.service
+web_service=logban-web.service
+feed_socket=/run/logban-soft-feed/feed.sock
+check_socket=/run/logban-challenge-check/check.sock
+run_lock=/run/logban-hybrid-soak.lock
 
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
@@ -26,13 +26,13 @@ flock -n 9 || fail "another hybrid soak is already running"
 
 started_stamp=$(date +%Y%m%d-%H%M%S)
 started_iso=$(date --iso-8601=seconds)
-out_dir="/var/log/antiddos/hybrid-soak-${started_stamp}"
-install -d -o root -g antiddos -m 0750 "$out_dir"
+out_dir="/var/log/logban/hybrid-soak-${started_stamp}"
+install -d -o root -g logban -m 0750 "$out_dir"
 access_log="$out_dir/access.log"
 touch "$access_log"
-chown antiddos:antiddos "$access_log"
+chown logban:logban "$access_log"
 chmod 0640 "$access_log"
-printf '%s\n' "$out_dir" >/run/antiddos-hybrid-soak.current
+printf '%s\n' "$out_dir" >/run/logban-hybrid-soak.current
 
 config_backup="$out_dir/config.before.json"
 cp -a "$config_file" "$config_backup"
@@ -85,9 +85,9 @@ restore_config() {
         printf 'Config changed during soak; automatic restore skipped. Backup: %s\n' "$config_backup" | tee -a "$out_dir/cleanup.log"
         return 0
     fi
-    install -o root -g antiddos -m 0640 "$config_backup" "$config_file"
+    install -o root -g logban -m 0640 "$config_backup" "$config_file"
     systemctl restart "$service"
-    printf 'Original config restored and antiddos restarted.\n' >>"$out_dir/cleanup.log"
+    printf 'Original config restored and logban restarted.\n' >>"$out_dir/cleanup.log"
 }
 
 cleanup() {
@@ -106,7 +106,7 @@ cleanup() {
         write_report
         restore_config
     fi
-    rm -f /run/antiddos-hybrid-soak.current
+    rm -f /run/logban-hybrid-soak.current
     printf 'exit=%d\n' "$status" >>"$out_dir/cleanup.log"
     exit "$status"
 }
@@ -130,7 +130,7 @@ jq --arg source hybrid_soak --arg path "$access_log" --arg site "$site_id" '
     | .log_sources[$source] = {
         "path": $path,
         "format": "nginx_custom",
-        "log_format": "$remote_addr - - [$time_local] \"$request\" $status $body_bytes_sent \"$http_referer\" \"$http_user_agent\" \"$antiddos_response_origin\""
+        "log_format": "$remote_addr - - [$time_local] \"$request\" $status $body_bytes_sent \"$http_referer\" \"$http_user_agent\" \"$logban_response_origin\""
       }
     | .soft_block.sites[$site].log_sources = ((.soft_block.sites[$site].log_sources + [$source]) | unique)
     | .engine.rules = (
@@ -142,7 +142,7 @@ jq --arg source hybrid_soak --arg path "$access_log" --arg site "$site_id" '
       )
 ' "$config_file" >"$config_tmp"
 
-install -o root -g antiddos -m 0640 "$config_tmp" "$config_file"
+install -o root -g logban -m 0640 "$config_tmp" "$config_file"
 soak_config_hash=$(sha256sum "$config_file" | awk '{print $1}')
 configured=1
 systemctl restart "$service" "$checker_service" "$web_service"
@@ -168,16 +168,16 @@ issue_challenge() {
     local ip=$1 code challenge_code attempt
     for attempt in $(seq 1 20); do
         code=$(curl --silent --output /dev/null --write-out '%{http_code}' --unix-socket "$check_socket" \
-            http://localhost/__antiddos_check \
-            -H "X-AntiDDoS-Site: $site_id" -H "X-AntiDDoS-IP: $ip" \
-            -H "X-AntiDDoS-Host: $site_host" -H "X-AntiDDoS-Authority: $site_host" \
-            -H 'X-AntiDDoS-URI: /__hybrid_soak' -H 'X-AntiDDoS-Method: GET' -H 'X-AntiDDoS-Scheme: https' || true)
+            http://localhost/__logban_check \
+            -H "X-LogBan-Site: $site_id" -H "X-LogBan-IP: $ip" \
+            -H "X-LogBan-Host: $site_host" -H "X-LogBan-Authority: $site_host" \
+            -H 'X-LogBan-URI: /__hybrid_soak' -H 'X-LogBan-Method: GET' -H 'X-LogBan-Scheme: https' || true)
         if [[ "$code" == 403 ]]; then
             challenge_code=$(curl --silent --output /dev/null --write-out '%{http_code}' --unix-socket "$check_socket" \
-                'http://localhost/__antiddos/challenge' \
-                -H "X-AntiDDoS-Site: $site_id" -H "X-AntiDDoS-IP: $ip" \
-                -H "X-AntiDDoS-Host: $site_host" -H "X-AntiDDoS-Authority: $site_host" \
-                -H 'X-AntiDDoS-URI: /' -H 'X-AntiDDoS-Method: GET' -H 'X-AntiDDoS-Scheme: https' || true)
+                'http://localhost/__logban/challenge' \
+                -H "X-LogBan-Site: $site_id" -H "X-LogBan-IP: $ip" \
+                -H "X-LogBan-Host: $site_host" -H "X-LogBan-Authority: $site_host" \
+                -H 'X-LogBan-URI: /' -H 'X-LogBan-Method: GET' -H 'X-LogBan-Scheme: https' || true)
             printf '%s ip=%s check=%s challenge=%s\n' "$(date --iso-8601=seconds)" "$ip" "$code" "${challenge_code:-000}"
             [[ "$challenge_code" == 200 ]]
             return

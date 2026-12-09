@@ -9,15 +9,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/softfeed"
-	"github.com/it-nsk/antiddos/internal/unixsocket"
+	"github.com/it-nsk/logban/internal/softfeed"
+	"github.com/it-nsk/logban/internal/unixsocket"
 )
 
 const (
-	DefaultCheckSocketPath = "/run/antiddos-challenge-check/check.sock"
-	DefaultAdminSocketPath = "/run/antiddos-challenge-admin/admin.sock"
+	DefaultCheckSocketPath = "/run/logban-challenge-check/check.sock"
+	DefaultAdminSocketPath = "/run/logban-challenge-admin/admin.sock"
 	DefaultCredentialName  = "keys.json"
-	DefaultMetricsPath     = "/var/lib/antiddos-challenge/metrics.sqlite"
+	DefaultMetricsPath     = "/var/lib/logban-challenge/metrics.sqlite"
 	MaxPublicConnections   = 256
 )
 

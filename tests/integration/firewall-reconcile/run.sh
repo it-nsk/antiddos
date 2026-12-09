@@ -37,7 +37,7 @@ if (( ! inside )); then
 	mkdir -p "$case_dir/nginx"
 	# Module downloads, when needed, must happen before the network namespace
 	# deliberately removes outbound DNS/network access.
-	(cd "$root" && GOCACHE="$case_dir/go-cache" "$go_binary" build -o "$output/antiddos" ./cmd/antiddos)
+	(cd "$root" && GOCACHE="$case_dir/go-cache" "$go_binary" build -o "$output/logban" ./cmd/logban)
     exec unshare --net --mount --fork -- bash "$0" --inside --output "$output"
 fi
 
@@ -47,13 +47,13 @@ for command in ip nft iptables ip6tables ipset nginx curl python3 mount; do requ
 # Do not propagate the private /run mount back to the host.
 mount --make-rprivate /
 mount -t tmpfs -o mode=0755 tmpfs /run
-mkdir -p /run/antiddos
+mkdir -p /run/logban
 ip link set lo up
 
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 case_dir="$output/case"
 mkdir -p "$case_dir/nginx"
-binary="$output/antiddos"
+binary="$output/logban"
 [[ -x "$binary" ]] || fail "prebuilt test binary is missing: $binary"
 
 daemon_pid=""
@@ -81,8 +81,8 @@ wait_for() {
     for ((i=0; i<tries; i++)); do "$@" && return 0; sleep 0.1; done
     return 1
 }
-nft_has() { nft list set inet antiddos blocked_ipv4 | grep -q "$1"; }
-ipset_has() { ipset test antiddos_blocked_ipv4 "$1"; }
+nft_has() { nft list set inet logban blocked_ipv4 | grep -q "$1"; }
+ipset_has() { ipset test logban_blocked_ipv4 "$1"; }
 query_count() {
     python3 - "$case_dir/state.sqlite" "$1" <<'PY'
 import sqlite3, sys
@@ -106,7 +106,7 @@ run_backend() {
 EOF
     "$binary" launch --config "$case_dir/config.json" >"$case_dir/$backend-daemon.log" 2>&1 &
     daemon_pid=$!
-    wait_for 100 test -S /run/antiddos/control.sock || fail "$backend daemon control socket was not created"
+    wait_for 100 test -S /run/logban/control.sock || fail "$backend daemon control socket was not created"
 
     # bgt.my is resolved only for this request. The non-primary loopback source
     # lets the test later prove the real input-chain ban without losing access
@@ -117,13 +117,13 @@ EOF
         nft add table inet firewall_reconcile_foreign
         nft add set inet firewall_reconcile_foreign keep '{ type ipv4_addr; }'
         nft add element inet firewall_reconcile_foreign keep '{ 203.0.113.200 }'
-        nft add element inet antiddos blocked_ipv4 "{ $external timeout 5s }"
-		nft -j list set inet antiddos blocked_ipv4 >"$case_dir/nft-before-reconcile.json"
+        nft add element inet logban blocked_ipv4 "{ $external timeout 5s }"
+		nft -j list set inet logban blocked_ipv4 >"$case_dir/nft-before-reconcile.json"
     else
         wait_for 100 ipset_has "$client" || fail 'ipset detection did not create a managed block'
         ipset create firewall_reconcile_foreign hash:ip family inet timeout 60
         ipset add firewall_reconcile_foreign 203.0.113.200 timeout 60
-        ipset add antiddos_blocked_ipv4 "$external" timeout 5
+        ipset add logban_blocked_ipv4 "$external" timeout 5
     fi
 
     "$binary" blocks reconcile
@@ -131,10 +131,10 @@ EOF
 
     # Explicit sync restores a detected SQLite-only lease to the firewall.
     if [[ "$backend" == nftables ]]; then
-        nft delete element inet antiddos blocked_ipv4 "{ $client }"
+        nft delete element inet logban blocked_ipv4 "{ $client }"
         ! nft_has "$client" || fail 'nftables did not remove the managed element'
     else
-        ipset del antiddos_blocked_ipv4 "$client"
+        ipset del logban_blocked_ipv4 "$client"
         ! ipset_has "$client" || fail 'ipset did not remove the managed element'
     fi
     "$binary" blocks reconcile
@@ -156,7 +156,7 @@ EOF
 
     # Timeout expiration also removes the SQLite row after the next reconcile.
     sleep 6
-	if [[ "$backend" == nftables ]]; then nft -j list set inet antiddos blocked_ipv4 >"$case_dir/nft-after-expiry.json"; fi
+	if [[ "$backend" == nftables ]]; then nft -j list set inet logban blocked_ipv4 >"$case_dir/nft-after-expiry.json"; fi
     "$binary" blocks reconcile
     [[ "$(query_count "$external")" == 0 ]] || fail "$backend retained expired firewall address"
     if [[ "$backend" == nftables ]]; then
@@ -166,7 +166,7 @@ EOF
     fi
     printf '%s: PASS\n' "$backend" | tee -a "$output/result.log"
     kill "$daemon_pid"; wait "$daemon_pid" 2>/dev/null || true; daemon_pid=""
-    rm -f /run/antiddos/control.sock /run/antiddos/web.sock "$case_dir/state.sqlite" "$case_dir/state.sqlite-wal" "$case_dir/state.sqlite-shm"
+    rm -f /run/logban/control.sock /run/logban/web.sock "$case_dir/state.sqlite" "$case_dir/state.sqlite-wal" "$case_dir/state.sqlite-shm"
 }
 
 run_backend nftables

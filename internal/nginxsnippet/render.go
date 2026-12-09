@@ -6,9 +6,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/it-nsk/antiddos/internal/challenge"
-	"github.com/it-nsk/antiddos/internal/config"
-	"github.com/it-nsk/antiddos/internal/hostpattern"
+	"github.com/it-nsk/logban/internal/challenge"
+	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/hostpattern"
 )
 
 type File struct {
@@ -55,8 +55,8 @@ func Render(site config.SiteConfig, sources []config.LogSourceConfig, outputDir 
 		if !filepath.IsAbs(source.Path) || strings.ContainsAny(source.Path, "\x00\r\n") {
 			return nil, fmt.Errorf("log source %q path must be an absolute single-line path", source.ID)
 		}
-		if source.Format != config.LogFormatNginxCustom || !strings.Contains(source.LogFormat, "$antiddos_response_origin") || strings.ContainsAny(source.LogFormat, "\x00\r\n") {
-			return nil, fmt.Errorf("log source %q requires a single-line nginx_custom format containing $antiddos_response_origin", source.ID)
+		if source.Format != config.LogFormatNginxCustom || (!strings.Contains(source.LogFormat, "$logban_response_origin") && !strings.Contains(source.LogFormat, "$antiddos_response_origin")) || strings.ContainsAny(source.LogFormat, "\x00\r\n") {
+			return nil, fmt.Errorf("log source %q requires a single-line nginx_custom format containing $logban_response_origin", source.ID)
 		}
 		if _, exists := byID[source.ID]; exists {
 			return nil, fmt.Errorf("duplicate log source ID %q", source.ID)
@@ -67,7 +67,7 @@ func Render(site config.SiteConfig, sources []config.LogSourceConfig, outputDir 
 	var httpSite strings.Builder
 	var readme strings.Builder
 	fmt.Fprintf(&httpSite, "# Site %s log formats. Include in the http context.\n", site.ID)
-	fmt.Fprintf(&httpSite, "map $host $antiddos_%s_host {\n    hostnames;\n    default 0;\n", variableID(site.ID))
+	fmt.Fprintf(&httpSite, "map $host $logban_%s_host {\n    hostnames;\n    default 0;\n", variableID(site.ID))
 	for _, host := range site.Hosts {
 		if !hostpattern.Valid(host) {
 			return nil, fmt.Errorf("invalid host pattern %q", host)
@@ -75,8 +75,8 @@ func Render(site config.SiteConfig, sources []config.LogSourceConfig, outputDir 
 		fmt.Fprintf(&httpSite, "    %s 1;\n", nginxQuote(host))
 	}
 	httpSite.WriteString("}\n")
-	fmt.Fprintf(&readme, "AntiDDoS soft-block Nginx preview for site %s\nHosts: %s\n\n", site.ID, strings.Join(site.Hosts, ", "))
-	readme.WriteString("Before enabling, the Nginx worker account must belong to the antiddos-check group to connect to the checker Unix socket. After changing group membership, restart Nginx so workers receive the new group list.\n\n")
+	fmt.Fprintf(&readme, "LogBan soft-block Nginx preview for site %s\nHosts: %s\n\n", site.ID, strings.Join(site.Hosts, ", "))
+	readme.WriteString("Before enabling, the Nginx worker account must belong to the logban-check group to connect to the checker Unix socket. After changing group membership, restart Nginx so workers receive the new group list.\n\n")
 	fmt.Fprintf(&readme, "1. Include %s once in the Nginx http context.\n", nginxQuote(filepath.Join(outputDir, "http-shared.conf")))
 	fmt.Fprintf(&readme, "2. Include %s in the http context. It defines formats for this site's configured access logs.\n", nginxQuote(filepath.Join(outputDir, "http-site.conf")))
 	fmt.Fprintf(&readme, "3. In each matching HTTPS server block, between server { and }, include only %s. Do not put this in the HTTP listen 80 block.\n", nginxQuote(filepath.Join(outputDir, "server-context.conf")))
@@ -90,7 +90,7 @@ func Render(site config.SiteConfig, sources []config.LogSourceConfig, outputDir 
 		if !ok {
 			return nil, fmt.Errorf("site %q references missing log source %q", site.ID, sourceID)
 		}
-		formatName := "antiddos_" + site.ID + "_" + source.ID
+		formatName := "logban_" + site.ID + "_" + source.ID
 		fmt.Fprintf(&httpSite, "log_format %s '%s';\n", formatName, nginxSingleQuote(source.LogFormat))
 		fmt.Fprintf(&readme, "source %s: configured backend access log %s (%s);\n", source.ID, nginxQuote(source.Path), formatName)
 	}
@@ -116,7 +116,7 @@ func Render(site config.SiteConfig, sources []config.LogSourceConfig, outputDir 
 
 func renderSharedHTTP() string {
 	return `# Include once in the Nginx http context.
-map $sent_http_x_antiddos_response_origin $antiddos_response_origin {
+map $sent_http_x_logban_response_origin $logban_response_origin {
     challenge challenge;
     service service;
     default application;
@@ -128,75 +128,75 @@ func renderServer(siteID string) string {
 	var b strings.Builder
 	checkSocket := challenge.DefaultCheckSocketPath
 	fmt.Fprintf(&b, "# Include inside each matching HTTPS server block for site %s.\n", siteID)
-	b.WriteString("location = /__antiddos_check {\n")
+	b.WriteString("location = /__logban_check {\n")
 	b.WriteString("    internal;\n")
-	fmt.Fprintf(&b, "    if ($antiddos_%s_retry = 1) { return 204; }\n", variableID(siteID))
-	fmt.Fprintf(&b, "    proxy_pass http://unix:%s:/__antiddos_check;\n", checkSocket)
+	fmt.Fprintf(&b, "    if ($logban_%s_retry = 1) { return 204; }\n", variableID(siteID))
+	fmt.Fprintf(&b, "    proxy_pass http://unix:%s:/__logban_check;\n", checkSocket)
 	b.WriteString("    proxy_pass_request_body off;\n    proxy_set_header Content-Length \"\";\n")
 	b.WriteString(metadataHeaders(siteID))
 	b.WriteString("    proxy_connect_timeout 200ms;\n    proxy_read_timeout 200ms;\n    proxy_send_timeout 200ms;\n")
 	b.WriteString("    proxy_intercept_errors on;\n")
-	b.WriteString("    error_page 500 501 502 503 504 505 506 507 508 510 511 = @antiddos_")
+	b.WriteString("    error_page 500 501 502 503 504 505 506 507 508 510 511 = @logban_")
 	b.WriteString(siteID)
 	b.WriteString("_fail_open;\n}\n\n")
-	fmt.Fprintf(&b, "location @antiddos_%s_fail_open {\n    add_header X-AntiDDoS-Response-Origin service always;\n    return 204;\n}\n\n", siteID)
-	fmt.Fprintf(&b, "location @antiddos_%s_challenge {\n", siteID)
-	fmt.Fprintf(&b, "    if ($antiddos_%s_decision != challenge) { return 403; }\n", variableID(siteID))
-	b.WriteString("    rewrite ^ /__antiddos/challenge? break;\n")
+	fmt.Fprintf(&b, "location @logban_%s_fail_open {\n    add_header X-LogBan-Response-Origin service always;\n    return 204;\n}\n\n", siteID)
+	fmt.Fprintf(&b, "location @logban_%s_challenge {\n", siteID)
+	fmt.Fprintf(&b, "    if ($logban_%s_decision != challenge) { return 403; }\n", variableID(siteID))
+	b.WriteString("    rewrite ^ /__logban/challenge? break;\n")
 	fmt.Fprintf(&b, "    proxy_pass http://unix:%s:;\n", checkSocket)
-	fmt.Fprintf(&b, "    proxy_intercept_errors on;\n    recursive_error_pages on;\n    error_page 500 501 502 503 504 505 506 507 508 510 511 = @antiddos_%s_retry;\n", siteID)
+	fmt.Fprintf(&b, "    proxy_intercept_errors on;\n    recursive_error_pages on;\n    error_page 500 501 502 503 504 505 506 507 508 510 511 = @logban_%s_retry;\n", siteID)
 	b.WriteString(metadataHeaders(siteID))
-	b.WriteString("    proxy_set_header X-AntiDDoS-Challenge-Status 1;\n")
-	b.WriteString("    add_header X-AntiDDoS-Response-Origin challenge always;\n}\n\n")
-	fmt.Fprintf(&b, "location @antiddos_%s_retry {\n    set $antiddos_%s_retry 1;\n    recursive_error_pages on;\n    error_page 418 = $request_uri;\n    return 418;\n}\n\n", siteID, variableID(siteID))
+	b.WriteString("    proxy_set_header X-LogBan-Challenge-Status 1;\n")
+	b.WriteString("    add_header X-LogBan-Response-Origin challenge always;\n}\n\n")
+	fmt.Fprintf(&b, "location @logban_%s_retry {\n    set $logban_%s_retry 1;\n    recursive_error_pages on;\n    error_page 418 = $request_uri;\n    return 418;\n}\n\n", siteID, variableID(siteID))
 
 	for _, route := range []struct{ path, marker string }{
-		{path: "/__antiddos/challenge", marker: "challenge"},
-		{path: "/__antiddos/verify", marker: "service"},
+		{path: "/__logban/challenge", marker: "challenge"},
+		{path: "/__logban/verify", marker: "service"},
 	} {
 		fmt.Fprintf(&b, "location = %s {\n    auth_request off;\n", route.path)
 		fmt.Fprintf(&b, "    proxy_pass http://unix:%s:;\n", checkSocket)
 		b.WriteString(metadataHeaders(siteID))
-		b.WriteString("    proxy_set_header X-AntiDDoS-Challenge-Status \"\";\n")
-		fmt.Fprintf(&b, "    add_header X-AntiDDoS-Response-Origin %s always;\n}\n\n", route.marker)
+		b.WriteString("    proxy_set_header X-LogBan-Challenge-Status \"\";\n")
+		fmt.Fprintf(&b, "    add_header X-LogBan-Response-Origin %s always;\n}\n\n", route.marker)
 	}
-	fmt.Fprintf(&b, "location ^~ /__antiddos/assets/ {\n    auth_request off;\n    proxy_pass http://unix:%s:;\n", checkSocket)
+	fmt.Fprintf(&b, "location ^~ /__logban/assets/ {\n    auth_request off;\n    proxy_pass http://unix:%s:;\n", checkSocket)
 	b.WriteString(metadataHeaders(siteID))
-	b.WriteString("    add_header X-AntiDDoS-Response-Origin service always;\n}\n")
+	b.WriteString("    add_header X-LogBan-Response-Origin service always;\n}\n")
 	return b.String()
 }
 
 func renderProtectedLocation(siteID string, proxy bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Include inside an existing protected application location for site %s.\n", siteID)
-	b.WriteString("auth_request /__antiddos_check;\n")
-	fmt.Fprintf(&b, "auth_request_set $antiddos_%s_decision $upstream_http_x_antiddos_decision;\n", variableID(siteID))
-	fmt.Fprintf(&b, "error_page 403 = @antiddos_%s_challenge;\n", siteID)
+	b.WriteString("auth_request /__logban_check;\n")
+	fmt.Fprintf(&b, "auth_request_set $logban_%s_decision $upstream_http_x_logban_decision;\n", variableID(siteID))
+	fmt.Fprintf(&b, "error_page 403 = @logban_%s_challenge;\n", siteID)
 	b.WriteString("recursive_error_pages on;\n")
 	if proxy {
-		b.WriteString("proxy_intercept_errors off;\nproxy_hide_header X-AntiDDoS-Response-Origin;\n")
+		b.WriteString("proxy_intercept_errors off;\nproxy_hide_header X-LogBan-Response-Origin;\n")
 	} else {
-		b.WriteString("fastcgi_intercept_errors off;\nfastcgi_hide_header X-AntiDDoS-Response-Origin;\n")
+		b.WriteString("fastcgi_intercept_errors off;\nfastcgi_hide_header X-LogBan-Response-Origin;\n")
 	}
-	b.WriteString("add_header X-AntiDDoS-Response-Origin application always;\n")
+	b.WriteString("add_header X-LogBan-Response-Origin application always;\n")
 	return b.String()
 }
 
 // renderHTTPGuard protects a browser HTTP location without changing its
 // upstream protocol configuration.
 func renderHTTPGuard(siteID string) string {
-	return fmt.Sprintf("# Browser HTTP location guard for site %s.\nauth_request /__antiddos_check;\nauth_request_set $antiddos_%s_decision $upstream_http_x_antiddos_decision;\nerror_page 403 = @antiddos_%s_challenge;\nrecursive_error_pages on;\nadd_header X-AntiDDoS-Response-Origin application always;\n", siteID, variableID(siteID), siteID)
+	return fmt.Sprintf("# Browser HTTP location guard for site %s.\nauth_request /__logban_check;\nauth_request_set $logban_%s_decision $upstream_http_x_logban_decision;\nerror_page 403 = @logban_%s_challenge;\nrecursive_error_pages on;\nadd_header X-LogBan-Response-Origin application always;\n", siteID, variableID(siteID), siteID)
 }
 
 func metadataHeaders(siteID string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "    proxy_set_header X-AntiDDoS-Site %s;\n", siteID)
-	b.WriteString("    proxy_set_header X-AntiDDoS-IP $remote_addr;\n")
-	b.WriteString("    proxy_set_header X-AntiDDoS-Host $host;\n")
-	b.WriteString("    proxy_set_header X-AntiDDoS-Authority $http_host;\n")
-	b.WriteString("    proxy_set_header X-AntiDDoS-URI $request_uri;\n")
-	b.WriteString("    proxy_set_header X-AntiDDoS-Method $request_method;\n")
-	b.WriteString("    proxy_set_header X-AntiDDoS-Scheme $scheme;\n")
+	fmt.Fprintf(&b, "    proxy_set_header X-LogBan-Site %s;\n", siteID)
+	b.WriteString("    proxy_set_header X-LogBan-IP $remote_addr;\n")
+	b.WriteString("    proxy_set_header X-LogBan-Host $host;\n")
+	b.WriteString("    proxy_set_header X-LogBan-Authority $http_host;\n")
+	b.WriteString("    proxy_set_header X-LogBan-URI $request_uri;\n")
+	b.WriteString("    proxy_set_header X-LogBan-Method $request_method;\n")
+	b.WriteString("    proxy_set_header X-LogBan-Scheme $scheme;\n")
 	b.WriteString("    proxy_set_header Upgrade $http_upgrade;\n")
 	b.WriteString("    proxy_set_header Connection $http_connection;\n")
 	b.WriteString("    proxy_set_header X-Forwarded-For \"\";\n")

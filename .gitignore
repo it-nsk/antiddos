@@ -1,5 +1,6 @@
-# Local binary produced by: go build -o antiddos ./cmd/antiddos
+# Local binary produced by: go build -o logban ./cmd/logban
 /antiddos
+/logban
 /config.local.json
 /PROJECT_CONTEXT.md
 /docs/local/
@@ -11,6 +12,7 @@
 
 # Tests and replay tools are local-only for now.
 /cmd/antiddos/main_test.go
+/cmd/logban/main_test.go
 /internal/config/config_test.go
 /internal/parser/nginx_test.go
 /internal/reader/follower_test.go

@@ -10,7 +10,7 @@ function showRestartCommand() {
   if (!node) return;
   node.replaceChildren('Настройки сохранены. Для применения выполните на сервере: ');
   const command = document.createElement('code');
-  command.textContent = 'sudo systemctl restart antiddos';
+  command.textContent = 'sudo systemctl restart logban';
   node.append(command);
   node.hidden = false;
 }

@@ -120,7 +120,7 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
             item.pop("cookie", None)
             requests_seen.append(item)
             mode = self.headers.get("X-Test-Mode", "allow")
-            method = self.headers.get("X-AntiDDoS-Method", "GET")
+            method = self.headers.get("X-LogBan-Method", "GET")
             if mode == "slow":
                 time.sleep(1)
             bypass = method not in ("GET", "HEAD")
@@ -129,7 +129,7 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
             item["response_status"] = status
             item["response_decision"] = decision
             print(json.dumps(item, sort_keys=True), flush=True)
-            self.send(status, headers={"X-AntiDDoS-Decision": decision})
+            self.send(status, headers={"X-LogBan-Decision": decision})
             return
         if "/status/" in self.path:
             status = int(self.path.rsplit("/status/", 1)[1].split("/", 1)[0])
@@ -342,10 +342,10 @@ catch_workers_output = yes
                 raise RuntimeError("isolated PHP-FPM did not open its loopback listener")
             fastcgi_location = f'''    location ^~ /fcgi/ {{
       auth_request /_check;
-      auth_request_set $auth_decision $upstream_http_x_antiddos_decision;
+      auth_request_set $auth_decision $upstream_http_x_logban_decision;
       error_page 403 = @auth_gate;
       fastcgi_intercept_errors off;
-      add_header X-AntiDDoS-Response-Origin application always;
+      add_header X-LogBan-Response-Origin application always;
       fastcgi_param QUERY_STRING $query_string;
       fastcgi_param CONTENT_TYPE $content_type;
       fastcgi_param CONTENT_LENGTH $content_length;
@@ -373,13 +373,13 @@ pid {run_dir / 'nginx.pid'};
 error_log {run_dir / 'nginx-error.log'} notice;
 events {{ worker_connections 128; }}
 http {{
-  map $sent_http_x_antiddos_response_origin $antiddos_response_origin {{
+  map $sent_http_x_logban_response_origin $logban_response_origin {{
     challenge challenge;
     service service;
     default application;
   }}
-  log_format antiddos "$request_method $request_uri $status $antiddos_response_origin";
-  access_log {run_dir / 'access.log'} antiddos;
+  log_format logban "$request_method $request_uri $status $logban_response_origin";
+  access_log {run_dir / 'access.log'} logban;
   server {{
     listen 127.0.0.1:{https_port} ssl;
     server_name softblock.test;
@@ -392,11 +392,11 @@ http {{
       proxy_set_header Content-Length "";
       proxy_set_header Authorization "";
       proxy_set_header X-Forwarded-For "";
-      proxy_set_header X-AntiDDoS-IP $remote_addr;
-      proxy_set_header X-AntiDDoS-Host $host;
-      proxy_set_header X-AntiDDoS-URI $request_uri;
-      proxy_set_header X-AntiDDoS-Method $request_method;
-      proxy_set_header X-AntiDDoS-Scheme $scheme;
+      proxy_set_header X-LogBan-IP $remote_addr;
+      proxy_set_header X-LogBan-Host $host;
+      proxy_set_header X-LogBan-URI $request_uri;
+      proxy_set_header X-LogBan-Method $request_method;
+      proxy_set_header X-LogBan-Scheme $scheme;
       proxy_set_header X-Test-Mode $test_mode;
       proxy_set_header Cookie $http_cookie;
       proxy_connect_timeout 200ms; proxy_read_timeout 200ms; proxy_send_timeout 200ms;
@@ -405,27 +405,27 @@ http {{
     }}
     location @auth_fail_open {{ return 204; }}
     location @auth_gate {{
-      add_header X-AntiDDoS-Response-Origin challenge always;
+      add_header X-LogBan-Response-Origin challenge always;
       if ($auth_decision = challenge) {{ return 429 "local challenge page\\n"; }}
       return 403;
     }}
-    location = /__antiddos/ {{ add_header X-AntiDDoS-Response-Origin service always; default_type text/plain; return 200 "local challenge service"; }}
-    location = /__antiddos/challenge {{ add_header X-AntiDDoS-Response-Origin service always; default_type text/plain; return 200 "local challenge service"; }}
-    location = /__antiddos/verify {{ add_header X-AntiDDoS-Response-Origin service always; default_type text/plain; return 200 "local verify service"; }}
-    location ^~ /__antiddos/assets/ {{ add_header X-AntiDDoS-Response-Origin service always; default_type application/javascript; return 200 "/* local fixture asset */"; }}
+    location = /__logban/ {{ add_header X-LogBan-Response-Origin service always; default_type text/plain; return 200 "local challenge service"; }}
+    location = /__logban/challenge {{ add_header X-LogBan-Response-Origin service always; default_type text/plain; return 200 "local challenge service"; }}
+    location = /__logban/verify {{ add_header X-LogBan-Response-Origin service always; default_type text/plain; return 200 "local verify service"; }}
+    location ^~ /__logban/assets/ {{ add_header X-LogBan-Response-Origin service always; default_type application/javascript; return 200 "/* local fixture asset */"; }}
     location ^~ /protected {{
       set $test_mode $arg_mode;
       auth_request /_check;
-      auth_request_set $auth_decision $upstream_http_x_antiddos_decision;
+      auth_request_set $auth_decision $upstream_http_x_logban_decision;
       error_page 403 = @auth_gate;
       proxy_intercept_errors off;
-      proxy_hide_header X-AntiDDoS-Response-Origin;
-      add_header X-AntiDDoS-Response-Origin application always;
+      proxy_hide_header X-LogBan-Response-Origin;
+      add_header X-LogBan-Response-Origin application always;
       proxy_pass http://127.0.0.1:{upstream_port};
     }}
     location = /native-deny {{
       auth_request /_check;
-      auth_request_set $auth_decision $upstream_http_x_antiddos_decision;
+      auth_request_set $auth_decision $upstream_http_x_logban_decision;
       deny all;
     }}
     location = /rewrite {{ rewrite ^ /protected?rewritten=1 last; }}
@@ -471,25 +471,25 @@ http {{
         code, body, _ = http_request(base + "/protected?mode=challenge", "POST", payload.encode(), {"Authorization": "Bearer fixture-secret"})
         post = json.loads(body)
         post_observed = json.loads(next(line for line in reversed((run_dir / "checker.log").read_text().splitlines()) if line.startswith("{")))
-        check("POST bypass keeps method/body", code == 200 and post["method"] == "POST" and post["body"] == payload and post_observed.get("x-antiddos-method") == "POST" and post_observed.get("x-antiddos-uri") == "/protected?mode=challenge" and post_observed.get("response_decision") == "bypass_method" and "authorization" not in post_observed and "content-length" not in post_observed, f"status={code} body={body}; check={post_observed}")
+        check("POST bypass keeps method/body", code == 200 and post["method"] == "POST" and post["body"] == payload and post_observed.get("x-logban-method") == "POST" and post_observed.get("x-logban-uri") == "/protected?mode=challenge" and post_observed.get("response_decision") == "bypass_method" and "authorization" not in post_observed and "content-length" not in post_observed, f"status={code} body={body}; check={post_observed}")
         code, body, _ = http_request(base + "/rewrite")
         check("internal rewrite reaches protected location", code == 200 and json.loads(body)["uri"] == "/protected?rewritten=1", f"status={code} body={body}")
         rewrite_observed = json.loads(next(line for line in reversed((run_dir / "checker.log").read_text().splitlines()) if line.startswith("{")))
-        check("auth metadata retains original URI after rewrite", rewrite_observed.get("x-antiddos-uri") == "/rewrite" and rewrite_observed.get("x-antiddos-method") == "GET", json.dumps(rewrite_observed, sort_keys=True))
-        forged = {"X-AntiDDoS-IP": "203.0.113.77", "X-AntiDDoS-Host": "evil.invalid", "X-AntiDDoS-URI": "/forged", "X-AntiDDoS-Method": "DELETE", "X-AntiDDoS-Scheme": "http"}
+        check("auth metadata retains original URI after rewrite", rewrite_observed.get("x-logban-uri") == "/rewrite" and rewrite_observed.get("x-logban-method") == "GET", json.dumps(rewrite_observed, sort_keys=True))
+        forged = {"X-LogBan-IP": "203.0.113.77", "X-LogBan-Host": "evil.invalid", "X-LogBan-URI": "/forged", "X-LogBan-Method": "DELETE", "X-LogBan-Scheme": "http"}
         code, _, _ = http_request(base + "/protected", headers=forged)
         checker_lines = (run_dir / "checker.log").read_text().splitlines()
         observed = json.loads(next(line for line in reversed(checker_lines) if line.startswith("{")))
-        check("client metadata headers overwritten", code == 200 and observed.get("x-antiddos-ip") == "127.0.0.1" and observed.get("x-antiddos-host") == "127.0.0.1" and observed.get("x-antiddos-uri") == "/protected" and observed.get("x-antiddos-method") == "GET" and observed.get("x-antiddos-scheme") == "https", json.dumps({k.lower(): observed.get(k.lower()) for k in forged}, sort_keys=True))
-        code, _, _ = http_request(base + "/protected", headers={"Cookie": "__Host-antiddos_pass=fixture-only"})
+        check("client metadata headers overwritten", code == 200 and observed.get("x-logban-ip") == "127.0.0.1" and observed.get("x-logban-host") == "127.0.0.1" and observed.get("x-logban-uri") == "/protected" and observed.get("x-logban-method") == "GET" and observed.get("x-logban-scheme") == "https", json.dumps({k.lower(): observed.get(k.lower()) for k in forged}, sort_keys=True))
+        code, _, _ = http_request(base + "/protected", headers={"Cookie": "__Host-logban_pass=fixture-only"})
         cookie_observed = json.loads(next(line for line in reversed((run_dir / "checker.log").read_text().splitlines()) if line.startswith("{")))
         check("Cookie forwarded without storing its value", code == 200 and cookie_observed.get("cookie_seen") is True and "cookie" not in cookie_observed and "fixture-only" not in (run_dir / "checker.log").read_text(), json.dumps(cookie_observed, sort_keys=True))
         code, _, _ = http_request(base + "/_check")
         check("internal check route denied externally", code == 404, f"status={code}")
-        for route in ("/__antiddos/", "/__antiddos/challenge", "/__antiddos/verify", "/__antiddos/assets/widget.js"):
+        for route in ("/__logban/", "/__logban/challenge", "/__logban/verify", "/__logban/assets/widget.js"):
             code, body, _ = http_request(base + route)
             check(f"public route {route}", code == 200, f"status={code} body={body}")
-        code, _, _ = http_request(base + "/__antiddos/private")
+        code, _, _ = http_request(base + "/__logban/private")
         check("unlisted public namespace route denied", code == 404, f"status={code}")
         code, body, _ = http_request(base + "/native-deny?mode=challenge")
         check("native Nginx deny stays a non-challenge 403", code == 403 and "local challenge" not in body, f"status={code} body={body}")

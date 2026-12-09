@@ -15,7 +15,7 @@ try {
   if (challenge.status() !== 429) throw Error(`challenge ${challenge.status()}`);
   await page.locator('altcha-widget').waitFor();
   await page.getByText('Verified', {exact:true}).waitFor({timeout:30000});
-  const verify = page.waitForResponse(r => r.url().includes('/__antiddos/verify'));
+  const verify = page.waitForResponse(r => r.url().includes('/__logban/verify'));
   await page.locator('button[type=submit]').click();
   if ((await verify).status() !== 303) throw Error('verification failed');
   await page.waitForURL(url);

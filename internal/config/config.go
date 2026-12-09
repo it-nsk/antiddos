@@ -14,11 +14,15 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/it-nsk/antiddos/internal/hostpattern"
+	"github.com/it-nsk/logban/internal/hostpattern"
 )
 
-const DefaultPath = "/etc/antiddos/config.json"
-const DefaultDatabasePath = "/var/lib/antiddos/antiddos.sqlite"
+const DefaultPath = "/etc/logban/config.json"
+const DefaultDatabasePath = "/var/lib/logban/logban.sqlite"
+
+// Legacy paths are retained for upgrades from pre-LogBan installations.
+const LegacyPath = "/etc/antiddos/config.json"
+const LegacyDatabasePath = "/var/lib/antiddos/antiddos.sqlite"
 
 // Older configuration files which omit block_mode retain their safe dry-run
 // behavior. New installation templates explicitly use hybrid with a dry-run
@@ -426,8 +430,8 @@ func parseSoftBlock(raw rawSoftBlockConfig, mode string, sources []LogSourceConf
 				return SoftBlockConfig{}, fmt.Errorf("log source %q is assigned to both sites %q and %q", sourceID, other, id)
 			}
 			assigned[sourceID] = id
-			if source.Format != LogFormatNginxCustom || !strings.Contains(source.LogFormat, "$antiddos_response_origin") {
-				return SoftBlockConfig{}, fmt.Errorf("log source %q requires nginx_custom log_format with $antiddos_response_origin", sourceID)
+			if source.Format != LogFormatNginxCustom || !strings.Contains(source.LogFormat, "$logban_response_origin") && !strings.Contains(source.LogFormat, "$antiddos_response_origin") {
+				return SoftBlockConfig{}, fmt.Errorf("log source %q requires nginx_custom log_format with $logban_response_origin", sourceID)
 			}
 		}
 		result.Sites = append(result.Sites, SiteConfig{ID: id, Hosts: append([]string(nil), site.Hosts...), LogSources: append([]string(nil), site.LogSources...)})

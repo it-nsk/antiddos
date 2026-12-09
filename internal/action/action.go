@@ -103,7 +103,7 @@ type Action interface {
 	Remove(context.Context, netip.Addr) Result
 }
 
-// ManagedBlock is an element read from an AntiDDoS-owned firewall set.  It is
+// ManagedBlock is an element read from a LogBan-owned firewall set. It is
 // deliberately an address/lease only: firewall state cannot tell which
 // detection rule originally created an element.
 type ManagedBlock struct {
@@ -112,7 +112,7 @@ type ManagedBlock struct {
 }
 
 // ManagedBlockReader is implemented only by firewall backends.  It must read
-// exclusively objects owned by AntiDDoS and must not alter firewall state.
+// exclusively objects owned by LogBan and must not alter firewall state.
 type ManagedBlockReader interface {
 	ReadManagedBlocks(context.Context) ([]ManagedBlock, error)
 }

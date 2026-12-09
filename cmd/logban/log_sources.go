@@ -14,9 +14,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/it-nsk/antiddos/internal/config"
-	"github.com/it-nsk/antiddos/internal/parser"
-	"github.com/it-nsk/antiddos/internal/reader"
+	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/parser"
+	"github.com/it-nsk/logban/internal/reader"
 	"golang.org/x/sys/unix"
 )
 
@@ -39,14 +39,14 @@ type logSample struct {
 func logSourcesCommand(args []string, input io.Reader, out, diagnostics io.Writer) error {
 	flags := flag.NewFlagSet("log-sources", flag.ContinueOnError)
 	flags.SetOutput(diagnostics)
-	checkUser := flags.String("check-user", "antiddos", "require this account for the file access checks")
+	checkUser := flags.String("check-user", "logban", "require this account for the file access checks")
 	generateConfig := flags.Bool("generate-config", false, "emit a complete dry-run configuration")
 	skipInvalid := flags.Bool("skip-invalid", false, "skip invalid sources and paths hidden by the systemd service")
 	discoverSSH := flags.Bool("discover-ssh", false, "look for a readable system SSH log")
 	sshLogFile := flags.String("ssh-log-file", "", "use this SSH syslog file instead of the standard paths")
 	databasePath := flags.String("database-path", "", "override the SQLite path in the generated config")
 	flags.Usage = func() {
-		fmt.Fprintln(diagnostics, "Usage: antiddos log-sources [OPTIONS] < domains-with-logs.json")
+		fmt.Fprintln(diagnostics, "Usage: logban log-sources [OPTIONS] < domains-with-logs.json")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil {

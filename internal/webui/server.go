@@ -24,17 +24,18 @@ import (
 	"sync"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/challengeadmin"
-	"github.com/it-nsk/antiddos/internal/configservice"
-	"github.com/it-nsk/antiddos/internal/storage"
-	"github.com/it-nsk/antiddos/internal/webauth"
-	"github.com/it-nsk/antiddos/internal/webcontrol"
+	"github.com/it-nsk/logban/internal/challengeadmin"
+	"github.com/it-nsk/logban/internal/configservice"
+	"github.com/it-nsk/logban/internal/storage"
+	"github.com/it-nsk/logban/internal/webauth"
+	"github.com/it-nsk/logban/internal/webcontrol"
 )
 
 //go:embed assets/*
 var assets embed.FS
 
-const cookieName = "antiddos_session"
+const cookieName = "logban_session"
+const legacyCookieName = "antiddos_session"
 
 var nginxServerName = regexp.MustCompile(`(?m)^\s*server_name\s+([^;#]+);`)
 var exactHost = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$`)
@@ -225,6 +226,9 @@ func body(w http.ResponseWriter, r *http.Request, dst any) error {
 func (s *Server) protected(admin bool, next func(http.ResponseWriter, *http.Request, webauth.Session)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		c, err := r.Cookie(cookieName)
+		if err != nil {
+			c, err = r.Cookie(legacyCookieName)
+		}
 		if err != nil {
 			fail(w, 401, "Sign in required")
 			return
@@ -552,11 +556,18 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, v webauth.Session) {
 	c, _ := r.Cookie(cookieName)
-	if err := s.auth.Logout(r.Context(), c.Value); err != nil {
-		s.internal(w, err)
-		return
+	if c == nil {
+		c, _ = r.Cookie(legacyCookieName)
 	}
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", HttpOnly: true, Secure: s.origin.Scheme == "https", SameSite: http.SameSiteStrictMode, MaxAge: -1})
+	if c != nil {
+		if err := s.auth.Logout(r.Context(), c.Value); err != nil {
+			s.internal(w, err)
+			return
+		}
+	}
+	for _, name := range []string{cookieName, legacyCookieName} {
+		http.SetCookie(w, &http.Cookie{Name: name, Path: "/", HttpOnly: true, Secure: s.origin.Scheme == "https", SameSite: http.SameSiteStrictMode, MaxAge: -1})
+	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 func (s *Server) internal(w http.ResponseWriter, err error) {
@@ -839,7 +850,7 @@ func prepareHistoryWorkDirectory(workDir string) error {
 }
 
 func checkHistoryWorkDirectory(directory string) error {
-	probe, err := os.MkdirTemp(directory, ".antiddos-history-probe-")
+	probe, err := os.MkdirTemp(directory, ".logban-history-probe-")
 	if err != nil {
 		return fmt.Errorf("history work directory %q is not writable by the web service: %w", directory, err)
 	}

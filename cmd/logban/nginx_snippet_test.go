@@ -17,7 +17,7 @@ func TestNginxSnippetPreviewAndWrite(t *testing.T) {
 	configData, err := json.Marshal(map[string]any{
 		"log_sources": map[string]any{"web": map[string]any{
 			"path": "/tmp/web.log", "format": "nginx_custom",
-			"log_format": `$remote_addr [$time_local] "$request" $status $body_bytes_sent $antiddos_response_origin`,
+			"log_format": `$remote_addr [$time_local] "$request" $status $body_bytes_sent $logban_response_origin`,
 		}},
 		"database_path": "/tmp/state.sqlite", "block_mode": "dry_run", "block_duration": "1m",
 		"soft_block": map[string]any{"cookie_ttl": "30m", "sites": map[string]any{
@@ -39,7 +39,7 @@ func TestNginxSnippetPreviewAndWrite(t *testing.T) {
 	if err := executeCommand(context.Background(), args, slog.Default(), &preview); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(preview.String(), "===== "+filepath.Join(outputDir, "server-context.conf")+" =====") || !strings.Contains(preview.String(), "auth_request /__antiddos_check;") {
+	if !strings.Contains(preview.String(), "===== "+filepath.Join(outputDir, "server-context.conf")+" =====") || !strings.Contains(preview.String(), "auth_request /__logban_check;") {
 		t.Fatalf("preview missing generated Nginx configuration:\n%s", preview.String())
 	}
 	if _, err := os.Stat(outputDir); !os.IsNotExist(err) {

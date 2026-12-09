@@ -16,13 +16,13 @@ go vet ./cmd/... ./internal/...
 printf '[3/4] Web production assets\n'
 (cd web && npm run build)
 printf '[4/4] Linux binary\n'
-temporary="${repo_root}/.antiddos.build.$$"
+temporary="${repo_root}/.logban.build.$$"
 trap 'rm -f -- "$temporary"' EXIT
-go build -trimpath -o "$temporary" ./cmd/antiddos
+go build -trimpath -o "$temporary" ./cmd/logban
 chmod 0755 "$temporary"
-mv -f -- "$temporary" "$repo_root/antiddos"
+mv -f -- "$temporary" "$repo_root/logban"
 trap - EXIT
 
-printf 'Built: %s\n' "$repo_root/antiddos"
-sha256sum "$repo_root/antiddos"
-"$repo_root/antiddos" --help | sed -n '1,14p'
+printf 'Built: %s\n' "$repo_root/logban"
+sha256sum "$repo_root/logban"
+"$repo_root/logban" --help | sed -n '1,14p'

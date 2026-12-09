@@ -11,7 +11,7 @@ function stamp(){
 }
 function request(ip,path='/'){
  const bytes=1200+Math.floor(Math.random()*30000);
- appendFileSync(logfile,`${ip} - - [${stamp()}] "GET ${path} HTTP/1.1" 200 ${bytes} "-" "antiddos-live-chart-test/1.0"\n`);
+ appendFileSync(logfile,`${ip} - - [${stamp()}] "GET ${path} HTTP/1.1" 200 ${bytes} "-" "logban-live-chart-test/1.0"\n`);
  written++;
 }
 function randomBurst(){

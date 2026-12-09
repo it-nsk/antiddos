@@ -10,14 +10,14 @@ import (
 	"os"
 	"strings"
 
-	"github.com/it-nsk/antiddos/internal/webauth"
-	"github.com/it-nsk/antiddos/internal/webcontrol"
-	"github.com/it-nsk/antiddos/internal/webui"
+	"github.com/it-nsk/logban/internal/webauth"
+	"github.com/it-nsk/logban/internal/webcontrol"
+	"github.com/it-nsk/logban/internal/webui"
 	"golang.org/x/term"
 )
 
 func webCommand(ctx context.Context, args []string, logger *slog.Logger, out io.Writer) error {
-	o := webui.Options{HistoryAuto: os.Getenv("ANTIDDOS_WEB_HISTORY_AUTO") == "1"}
+	o := webui.Options{HistoryAuto: envValue("LOGBAN_WEB_HISTORY_AUTO", "ANTIDDOS_WEB_HISTORY_AUTO") == "1"}
 	flags := flag.NewFlagSet("web", flag.ContinueOnError)
 	flags.SetOutput(out)
 	flags.StringVar(&o.UsersDB, "users-db", webauth.DefaultPath, "web users and sessions SQLite database")
@@ -41,7 +41,7 @@ func webCommand(ctx context.Context, args []string, logger *slog.Logger, out io.
 }
 func userCommand(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: antiddos user add|list|password|delete [--users-db PATH] [--role admin|viewer] [--password-stdin] USERNAME")
+		return fmt.Errorf("usage: logban user add|list|password|delete [--users-db PATH] [--role admin|viewer] [--password-stdin] USERNAME")
 	}
 	command := args[0]
 	if command != "add" && command != "list" && command != "password" && command != "delete" {

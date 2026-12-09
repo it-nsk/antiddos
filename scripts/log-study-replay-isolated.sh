@@ -12,12 +12,12 @@ for file in nginx/bgtweb_access.log.1 nginx/bgtweb_all_access.log.1 nginx/error.
   [[ -r "$src/$file" ]] || { echo "missing real source: $src/$file" >&2; exit 1; }
 done
 
-out=$(mktemp -d /tmp/antiddos-log-study-XXXXXX)
+out=$(mktemp -d /tmp/logban-log-study-XXXXXX)
 mkdir -p "$out/replay"
 chmod 0700 "$out" "$out/replay"
 config="$out/config.json"
 touch "$out/replay/web_access.log" "$out/replay/nginx_all_access.log" "$out/replay/nginx_error.log" "$out/replay/ssh_auth.log" "$out/replay/netfilter.log"
-jq --arg db "$out/antiddos.sqlite" \
+jq --arg db "$out/logban.sqlite" \
    --arg a "$out/replay/web_access.log" \
    --arg all "$out/replay/nginx_all_access.log" \
    --arg e "$out/replay/nginx_error.log" \
@@ -64,8 +64,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 echo "Starting isolated detection-only replay for ${duration}s at ${speed}x. Output: $out"
-echo "System config, firewall, Nginx and running AntiDDoS services are untouched."
-"$repo/antiddos" run --config "$config" >"$out/daemon.log" 2>&1 &
+echo "System config, firewall, Nginx and running LogBan services are untouched."
+"$repo/logban" run --config "$config" >"$out/daemon.log" 2>&1 &
 daemon_pid=$!
 for _ in $(seq 1 100); do
   grep -q 'service started' "$out/daemon.log" && break
@@ -85,7 +85,7 @@ done
 (
   while kill -0 "$daemon_pid" 2>/dev/null; do
     printf '\n[%s]\n' "$(date --iso-8601=seconds)"
-    "$repo/antiddos" monitor --once --config "$config" --limit 1000 2>&1 || true
+    "$repo/logban" monitor --once --config "$config" --limit 1000 2>&1 || true
     sleep 30
   done
 ) >"$out/monitor.log" 2>&1 &
@@ -98,5 +98,5 @@ python3 "$repo/scripts/log-study-replay.py" --speed "$speed" --duration "$durati
   --source nginx_error error "$src/nginx/error.log.1" \
   --source ssh_auth syslog "$src/system/auth.log" \
   --source netfilter syslog "$src/system/kern.log.1"
-"$repo/antiddos" monitor --once --config "$config" --limit 1000 >"$out/final-monitor.txt" 2>&1 || true
+"$repo/logban" monitor --once --config "$config" --limit 1000 >"$out/final-monitor.txt" 2>&1 || true
 echo "$out" >"$repo/.log-study-replay-current"

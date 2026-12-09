@@ -17,13 +17,13 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/action"
-	"github.com/it-nsk/antiddos/internal/challengeadmin"
-	"github.com/it-nsk/antiddos/internal/configservice"
-	"github.com/it-nsk/antiddos/internal/storage"
+	"github.com/it-nsk/logban/internal/action"
+	"github.com/it-nsk/logban/internal/challengeadmin"
+	"github.com/it-nsk/logban/internal/configservice"
+	"github.com/it-nsk/logban/internal/storage"
 )
 
-const DefaultSocketPath = "/run/antiddos/web.sock"
+const DefaultSocketPath = "/run/logban/web.sock"
 
 type Status struct {
 	ConfigRevision string    `json:"config_revision"`
@@ -343,7 +343,7 @@ func (c *Client) request(ctx context.Context, method, path string, input, output
 		}
 		body = bytes.NewReader(encoded)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://antiddos"+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, "http://logban"+path, body)
 	if err != nil {
 		return err
 	}
@@ -352,7 +352,7 @@ func (c *Client) request(ctx context.Context, method, path string, input, output
 	}
 	res, err := c.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("contact antiddos daemon through %s: %w", c.path, err)
+		return fmt.Errorf("contact logban daemon through %s: %w", c.path, err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {

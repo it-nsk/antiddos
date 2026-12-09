@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/engine"
-	"github.com/it-nsk/antiddos/internal/metrics"
-	"github.com/it-nsk/antiddos/internal/request"
+	"github.com/it-nsk/logban/internal/engine"
+	"github.com/it-nsk/logban/internal/metrics"
+	"github.com/it-nsk/logban/internal/request"
 	_ "github.com/mattn/go-sqlite3"
 )
 
@@ -61,7 +61,7 @@ func open(path string, busyTimeout time.Duration) (*Store, error) {
 		return nil, err
 	}
 	// The daemon owns the database, while the authenticated web process runs
-	// in the antiddos supplementary group and may publish reviewed historical
+	// in the logban supplementary group and may publish reviewed historical
 	// results. Group write is required for SQLite WAL/shm creation.
 	if err := os.Chmod(path, 0o660); err != nil {
 		// The web publisher may be a member of the database owner's group but
@@ -790,7 +790,7 @@ func insertBlockHistoryForDetection(ctx context.Context, db blockHistoryWriter, 
 	return nil
 }
 
-// FirewallBlock is an unexpired lease observed in one of AntiDDoS's managed
+// FirewallBlock is an unexpired lease observed in one of LogBan's managed
 // firewall sets. It intentionally carries no rule ID because the firewall
 // cannot reliably provide one.
 type FirewallBlock struct {

@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const DefaultSocketPath = "/run/antiddos-challenge-admin/admin.sock"
+const DefaultSocketPath = "/run/logban-challenge-admin/admin.sock"
 
 type Status struct {
 	Health         string `json:"health"`

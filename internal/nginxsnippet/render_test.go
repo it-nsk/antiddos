@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/it-nsk/antiddos/internal/config"
+	"github.com/it-nsk/logban/internal/config"
 )
 
 func TestRenderSiteIncludes(t *testing.T) {
@@ -18,8 +18,8 @@ func TestRenderSiteIncludes(t *testing.T) {
 		ID:        "web",
 		Path:      "/var/log/nginx/bgt-access.log",
 		Format:    config.LogFormatNginxCustom,
-		LogFormat: `$remote_addr [$time_local] "$request" $status $body_bytes_sent $antiddos_response_origin`,
-	}}, "/etc/nginx/snippets/antiddos-bgt")
+		LogFormat: `$remote_addr [$time_local] "$request" $status $body_bytes_sent $logban_response_origin`,
+	}}, "/etc/nginx/snippets/logban-bgt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,12 +33,12 @@ func TestRenderSiteIncludes(t *testing.T) {
 		}
 	}
 	for name, wants := range map[string][]string{
-		"http-shared.conf":      {"map $sent_http_x_antiddos_response_origin $antiddos_response_origin"},
-		"http-site.conf":        {`log_format antiddos_bgt_web '$remote_addr [$time_local]`},
-		"server-context.conf":   {"location = /__antiddos_check", "proxy_pass http://unix:/run/antiddos-challenge-check/check.sock:/__antiddos_check;", "proxy_set_header Upgrade $http_upgrade;", "@antiddos_bgt_challenge", "add_header X-AntiDDoS-Response-Origin service always;"},
-		"proxy-location.conf":   {"auth_request /__antiddos_check;", "proxy_intercept_errors off;"},
-		"fastcgi-location.conf": {"fastcgi_intercept_errors off;", "fastcgi_hide_header X-AntiDDoS-Response-Origin;"},
-		"README.txt":            {`Include "/etc/nginx/snippets/antiddos-bgt/http-shared.conf" once`, `configured backend access log "/var/log/nginx/bgt-access.log"`, "only application locations", "Do not protect static assets", "Do not add a separate CAPTCHA access_log", "normal business access_log", "worker account must belong to the antiddos-check group", "After changing group membership, restart Nginx"},
+		"http-shared.conf":      {"map $sent_http_x_logban_response_origin $logban_response_origin"},
+		"http-site.conf":        {`log_format logban_bgt_web '$remote_addr [$time_local]`},
+		"server-context.conf":   {"location = /__logban_check", "proxy_pass http://unix:/run/logban-challenge-check/check.sock:/__logban_check;", "proxy_set_header Upgrade $http_upgrade;", "@logban_bgt_challenge", "add_header X-LogBan-Response-Origin service always;"},
+		"proxy-location.conf":   {"auth_request /__logban_check;", "proxy_intercept_errors off;"},
+		"fastcgi-location.conf": {"fastcgi_intercept_errors off;", "fastcgi_hide_header X-LogBan-Response-Origin;"},
+		"README.txt":            {`Include "/etc/nginx/snippets/logban-bgt/http-shared.conf" once`, `configured backend access log "/var/log/nginx/bgt-access.log"`, "only application locations", "Do not protect static assets", "Do not add a separate CAPTCHA access_log", "normal business access_log", "worker account must belong to the logban-check group", "After changing group membership, restart Nginx"},
 	} {
 		for _, want := range wants {
 			if !strings.Contains(byName[name], want) {

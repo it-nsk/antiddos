@@ -17,7 +17,7 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[3]
-FORMAT = '$remote_addr [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $antiddos_response_origin'
+FORMAT = '$remote_addr [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $logban_response_origin'
 
 
 def interrupted(signum, _frame):
@@ -32,7 +32,7 @@ def free_port():
 
 def main(directory):
     group = grp.getgrgid(os.getgid()).gr_name
-    binary = directory / "antiddos"
+    binary = directory / "logban"
     check_socket = directory / "check" / "check.sock"
     feed_socket = directory / "feed.sock"
     admin_socket = directory / "admin" / "admin.sock"
@@ -81,7 +81,7 @@ def main(directory):
             connection.request("GET", path, headers={"Host": f"example.test:{nginx_port}"})
             response = connection.getresponse()
             body = response.read().decode()
-            return {"status": response.status, "origin": response.getheader("X-AntiDDoS-Response-Origin"),
+            return {"status": response.status, "origin": response.getheader("X-LogBan-Response-Origin"),
                     "widget": "<altcha-widget" in body}
         finally:
             connection.close()
@@ -128,7 +128,7 @@ def main(directory):
     config_path.write_text(json.dumps(config, indent=2) + "\n")
     results["build"] = {"commit": run("git", "rev-parse", "HEAD"), "nginx": run("nginx", "-v"),
                         "go": run("go", "version"), "https_port": nginx_port, "upstream_port": app_port}
-    run("go", "build", "-o", str(binary), "./cmd/antiddos")
+    run("go", "build", "-o", str(binary), "./cmd/logban")
     keys = directory / "keys.json"
     tls_key = directory / "tls.key"
     with ExitStack() as stack:
@@ -143,7 +143,7 @@ def main(directory):
         run(str(binary), "nginx-snippet", "--config", str(config_path),
             "--site", "main", "--output", str(snippets), "--write")
         server = snippets / "server-context.conf"
-        server.write_text(server.read_text().replace("/run/antiddos-challenge-check/check.sock", str(check_socket)))
+        server.write_text(server.read_text().replace("/run/logban-challenge-check/check.sock", str(check_socket)))
         nginx_config = (ROOT / "tests/integration/softblock/nginx_mvp.conf").read_text()
         (directory / "nginx.conf").write_text(nginx_config.replace("@DIR@", str(directory))
             .replace("@HTTPS@", str(nginx_port)).replace("@APP@", str(app_port)))

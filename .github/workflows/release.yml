@@ -31,7 +31,7 @@ jobs:
 
       - name: Build web interface
         env:
-          ANTIDDOS_VERSION: ${{ github.ref_name }}
+          LOGBAN_VERSION: ${{ github.ref_name }}
         run: npm ci --prefix web && npm run build --prefix web
 
       - name: Verify source
@@ -51,28 +51,29 @@ jobs:
           sudo apt-get install -y musl-tools
           package_dir="dist/package"
           mkdir -p "$package_dir"
-          CC=musl-gcc go build -trimpath -ldflags '-linkmode external -extldflags "-static"' -o "$package_dir/antiddos" ./cmd/antiddos
-          install -m 0644 deploy/antiddos-web.service "$package_dir/antiddos-web.service"
-          install -m 0644 deploy/antiddos.service "$package_dir/antiddos.service"
-          install -m 0644 deploy/antiddos-legacy.service "$package_dir/antiddos-legacy.service"
-          install -m 0644 deploy/antiddos-legacy-modules.conf "$package_dir/antiddos-legacy-modules.conf"
-          install -m 0644 deploy/antiddos-challenge.service "$package_dir/antiddos-challenge.service"
-          install -m 0644 deploy/antiddos-soft-block.conf "$package_dir/antiddos-soft-block.conf"
+          CC=musl-gcc go build -trimpath -ldflags '-linkmode external -extldflags "-static"' -o "$package_dir/logban" ./cmd/logban
+          install -m 0644 deploy/logban-web.service "$package_dir/logban-web.service"
+          install -m 0644 deploy/logban.service "$package_dir/logban.service"
+          install -m 0644 deploy/logban-legacy.service "$package_dir/logban-legacy.service"
+          install -m 0644 deploy/logban-legacy-modules.conf "$package_dir/logban-legacy-modules.conf"
+          install -m 0644 deploy/logban-challenge.service "$package_dir/logban-challenge.service"
+          install -m 0644 deploy/logban-soft-block.conf "$package_dir/logban-soft-block.conf"
           install -m 0644 deploy/config.example.json "$package_dir/config.example.json"
           install -m 0644 deploy/config.security.example.json "$package_dir/config.security.example.json"
-          install -m 0644 deploy/antiddos.env.example "$package_dir/antiddos.env.example"
+          install -m 0644 deploy/logban.env.example "$package_dir/logban.env.example"
+          install -m 0755 scripts/migrate-legacy-install.sh "$package_dir/migrate-legacy-install.sh"
           install -m 0644 scripts/discover-nginx-domains.py "$package_dir/discover-nginx-domains.py"
-          tar -C "$package_dir" -czf dist/antiddos-linux-amd64.tar.gz .
+          tar -C "$package_dir" -czf dist/logban-linux-amd64.tar.gz .
           cd dist
-          sha256sum antiddos-linux-amd64.tar.gz > antiddos-linux-amd64.tar.gz.sha256
+          sha256sum logban-linux-amd64.tar.gz > logban-linux-amd64.tar.gz.sha256
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create "${GITHUB_REF_NAME}" \
-            dist/antiddos-linux-amd64.tar.gz \
-            dist/antiddos-linux-amd64.tar.gz.sha256 \
+            dist/logban-linux-amd64.tar.gz \
+            dist/logban-linux-amd64.tar.gz.sha256 \
             --verify-tag \
             --generate-notes \
             --title "${GITHUB_REF_NAME}"

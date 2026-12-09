@@ -401,7 +401,7 @@ def plan_existing_site(contents, hostname, snippets, site_id, source_id, log_pat
     for name in ("http-shared.conf", "http-site.conf"):
         include = str(snippets / name)
         if name == "http-shared.conf" and any(
-            item.words == ["map", "$sent_http_x_antiddos_response_origin", "$antiddos_response_origin"]
+            item.words == ["map", "$sent_http_x_logban_response_origin", "$logban_response_origin"]
             for item in http_items
         ):
             continue
@@ -586,7 +586,7 @@ def atomic_text(path, body, original):
 def captcha_edits(root_path, http, site_path, server, location, host, inherited_logs, snippets, log_path, source_id=CAPTCHA_SOURCE):
     edits = defaultdict(list)
     site_id = "quickstart"
-    variable = "antiddos_quickstart_log"
+    variable = "logban_quickstart_log"
     edits[root_path].append((http.block_start,
                              f"\n    map $host ${variable} {{ default 0; {host} 1; }}"
                              f"\n    include {snippets}/http-shared.conf;\n    include {snippets}/http-site.conf;"))
@@ -609,8 +609,8 @@ def provision_captcha(contents, nginx, config, binary, service_user):
         raise ValueError("automatic CAPTCHA needs an existing named backend source")
     source_id = next(iter(sources))
     source = sources[source_id]
-    if not isinstance(source, dict) or source.get("format") != "nginx_custom" or "$antiddos_response_origin" not in source.get("log_format", ""):
-        raise ValueError("automatic CAPTCHA requires an nginx_custom backend source containing $antiddos_response_origin")
+    if not isinstance(source, dict) or source.get("format") != "nginx_custom" or "$logban_response_origin" not in source.get("log_format", ""):
+        raise ValueError("automatic CAPTCHA requires an nginx_custom backend source containing $logban_response_origin")
     document["soft_block"] = {"cookie_ttl": "30m", "sites": {
         "quickstart": {"hosts": [host], "log_sources": [source_id]},
     }}
@@ -621,7 +621,7 @@ def provision_captcha(contents, nginx, config, binary, service_user):
     nginx_root = Path("/etc/nginx")
     if root_config_file(root_path) != nginx_root / "nginx.conf":
         raise ValueError("automatic CAPTCHA expects /etc/nginx/nginx.conf")
-    snippets = nginx_root / "antiddos-quickstart"
+    snippets = nginx_root / "logban-quickstart"
     edits = captcha_edits(root_path, http, site_path, server, location, host, inherited_logs,
                           snippets, Path(source["path"]), source_id)
     originals = {}
@@ -665,9 +665,9 @@ def provision_captcha(contents, nginx, config, binary, service_user):
             changed.append(path)
         subprocess.run([nginx, "-t"], check=True)
         primary_group = pwd.getpwnam(worker).pw_gid
-        check_group = grp.getgrnam("antiddos-check").gr_gid
+        check_group = grp.getgrnam("logban-check").gr_gid
         if check_group not in os.getgrouplist(worker, primary_group):
-            subprocess.run(["usermod", "-a", "-G", "antiddos-check", worker], check=True)
+            subprocess.run(["usermod", "-a", "-G", "logban-check", worker], check=True)
             group_added = True
         if config.read_text() != original_config:
             raise ValueError("LogBan configuration changed during provisioning")
@@ -682,7 +682,7 @@ def provision_captcha(contents, nginx, config, binary, service_user):
         if config_written:
             atomic_text(config, original_config, config_stat)
         if group_added:
-            subprocess.run(["gpasswd", "-d", worker, "antiddos-check"], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run(["gpasswd", "-d", worker, "logban-check"], check=True, stdout=subprocess.DEVNULL)
         if nginx_restarted:
             subprocess.run(["systemctl", "restart", "nginx.service"], check=True)
         shutil.rmtree(snippets)
@@ -743,7 +743,7 @@ def connect_existing(files, command, args):
         raise ValueError("snippet directory must be a trusted directory")
     with tempfile.TemporaryDirectory(prefix="logban-snippets-") as directory:
         generated = Path(directory) / "bundle"
-        subprocess.run([args.antiddos or "/usr/local/bin/antiddos", "nginx-snippet",
+        subprocess.run([args.logban or "/usr/local/bin/logban", "nginx-snippet",
                         "--config", args.logban_config, "--site", site_id, "--output",
                         str(generated), "--write"], check=True)
         for source in generated.iterdir():
@@ -801,12 +801,12 @@ def main():
     )
     parser.add_argument("-p", "--prefix", help="use this Nginx prefix (nginx -p)")
     parser.add_argument("--provision-captcha", type=Path, help=argparse.SUPPRESS)
-    parser.add_argument("--antiddos", help=argparse.SUPPRESS)
+    parser.add_argument("--logban", help=argparse.SUPPRESS)
     parser.add_argument("--service-user", help=argparse.SUPPRESS)
     parser.add_argument("--with-logs", action="store_true", help="include HTTP log destinations")
     parser.add_argument("--connect-site", help="plan connection of an existing LogBan CAPTCHA site")
     parser.add_argument("--connect-all", action="store_true", help="connect all configured CAPTCHA sites")
-    parser.add_argument("--logban-config", default="/etc/antiddos/config.json")
+    parser.add_argument("--logban-config", default="/etc/logban/config.json")
     parser.add_argument("--https-port", type=int, help="target TLS port for --connect-site")
     parser.add_argument("--location", action="append", dest="protected_paths",
                         help="explicit Nginx URL path to protect; repeat for more paths")
@@ -848,16 +848,16 @@ def main():
                                             text=True, errors="surrogateescape")
                     files = config_files(result.stdout)
                 args.connect_site = site_id
-                args.snippets = f"/etc/nginx/snippets/antiddos-{site_id}"
+                args.snippets = f"/etc/nginx/snippets/logban-{site_id}"
                 connect_existing(files, command, args)
             return 0
         if args.connect_site:
             connect_existing(files, command, args)
             return 0
         if args.provision_captcha:
-            if args.config or args.prefix or not args.antiddos or not args.service_user:
+            if args.config or args.prefix or not args.logban or not args.service_user:
                 raise ValueError("automatic CAPTCHA requires stock Nginx paths and installer arguments")
-            provision_captcha(files, args.nginx, args.provision_captcha, args.antiddos, args.service_user)
+            provision_captcha(files, args.nginx, args.provision_captcha, args.logban, args.service_user)
             return 0
         if args.with_logs:
             report = inventory(files, *nginx_paths(args.nginx, args.prefix))

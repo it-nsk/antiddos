@@ -16,10 +16,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/blockpolicy"
-	"github.com/it-nsk/antiddos/internal/config"
-	"github.com/it-nsk/antiddos/internal/hostpattern"
-	"github.com/it-nsk/antiddos/internal/parser"
+	"github.com/it-nsk/logban/internal/blockpolicy"
+	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/hostpattern"
+	"github.com/it-nsk/logban/internal/parser"
 	"golang.org/x/sys/unix"
 )
 
@@ -296,8 +296,8 @@ func (s *Service) Save(update Update) (Document, error) {
 				break
 			}
 		}
-		if selected == nil || selected.Format != config.LogFormatNginxCustom || !strings.Contains(selected.LogFormat, "$antiddos_response_origin") {
-			return Document{}, fmt.Errorf("select an existing nginx_custom source containing $antiddos_response_origin")
+		if selected == nil || selected.Format != config.LogFormatNginxCustom || !strings.Contains(selected.LogFormat, "$logban_response_origin") && !strings.Contains(selected.LogFormat, "$antiddos_response_origin") {
+			return Document{}, fmt.Errorf("select an existing nginx_custom source containing $logban_response_origin")
 		}
 		// CAPTCHA reuses the selected backend source. Nginx must already emit
 		// response_origin in that source; no extra CAPTCHA access log is created.
@@ -380,8 +380,8 @@ func (s *Service) Save(update Update) (Document, error) {
 	}
 	migratedLegacySource := false
 	if len(update.AddSources) > 0 {
-		if os.Getenv("ANTIDDOS_LOG_FILE") != "" {
-			return Document{}, fmt.Errorf("cannot add named log sources while ANTIDDOS_LOG_FILE override is set; remove it from /etc/default/antiddos and restart the daemon")
+		if os.Getenv("LOGBAN_LOG_FILE") != "" || os.Getenv("ANTIDDOS_LOG_FILE") != "" {
+			return Document{}, fmt.Errorf("cannot add named log sources while LOGBAN_LOG_FILE override is set; remove it from /etc/default/logban and restart the daemon")
 		}
 		var sources map[string]json.RawMessage
 		if len(raw["log_sources"]) > 0 {
@@ -694,7 +694,7 @@ func (s *Service) Save(update Update) (Document, error) {
 			return Document{}, err
 		}
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(s.Path), ".antiddos-config-*")
+	tmp, err := os.CreateTemp(filepath.Dir(s.Path), ".logban-config-*")
 	if err != nil {
 		return Document{}, err
 	}

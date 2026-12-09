@@ -1,32 +1,33 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly service_name="antiddos.service"
-readonly service_user="antiddos"
-readonly service_group="antiddos"
-readonly challenge_service_name="antiddos-challenge.service"
-readonly challenge_user="antiddos-challenge"
-readonly challenge_group="antiddos-check"
-readonly feed_group="antiddos-soft-feed"
-readonly challenge_read_group="antiddos-challenge-read"
-readonly web_user="antiddos-web"
-readonly web_group="antiddos-web"
-readonly binary_path="/usr/local/bin/antiddos"
-readonly config_dir="/etc/antiddos"
+readonly service_name="logban.service"
+readonly service_user="logban"
+readonly service_group="logban"
+readonly challenge_service_name="logban-challenge.service"
+readonly challenge_user="logban-challenge"
+readonly challenge_group="logban-check"
+readonly feed_group="logban-soft-feed"
+readonly challenge_read_group="logban-challenge-read"
+readonly web_user="logban-web"
+readonly web_group="logban-web"
+readonly binary_path="/usr/local/bin/logban"
+readonly config_dir="/etc/logban"
 readonly config_path="${config_dir}/config.json"
 readonly registration_url="https://logban.itnsk.org/api/v1/registration"
-readonly environment_path="/etc/default/antiddos"
+readonly legacy_config_path="/etc/antiddos/config.json"
+readonly environment_path="/etc/default/logban"
 readonly unit_path="/etc/systemd/system/${service_name}"
-readonly legacy_unit_name="antiddos-legacy.service"
+readonly legacy_unit_name="logban-legacy.service"
 readonly challenge_unit_path="/etc/systemd/system/${challenge_service_name}"
 readonly soft_block_dropin_dir="/etc/systemd/system/${service_name}.d"
 readonly soft_block_dropin_path="${soft_block_dropin_dir}/soft-block.conf"
-readonly challenge_config_dir="/etc/antiddos-challenge"
+readonly challenge_config_dir="/etc/logban-challenge"
 readonly challenge_keys_path="${challenge_config_dir}/keys.json"
-readonly state_dir="/var/lib/antiddos"
-readonly web_state_dir="/var/lib/antiddos-web"
-readonly web_users_db="/var/lib/antiddos-web/users.sqlite"
-readonly github_repository="it-nsk/antiddos"
+readonly state_dir="/var/lib/logban"
+readonly web_state_dir="/var/lib/logban-web"
+readonly web_users_db="/var/lib/logban-web/users.sqlite"
+readonly github_repository="it-nsk/logban"
 
 log_file_override=""
 ssh_log_file=""
@@ -72,11 +73,11 @@ Options:
   --soft-block     Install the checker explicitly (also included by supported Quick Start installs)
   --disable-soft-block  Stop and remove the challenge checker unit
   --confirm-nginx-detached  Confirm all generated Nginx includes were removed and Nginx was reloaded
-  --migrate-from-nftables  Offline removal of the validated AntiDDoS nftables table when switching to soft-block
+  --migrate-from-nftables  Offline removal of the validated legacy nftables table when switching to soft-block
   --local          Use the built binary and deploy files from this checkout (development only)
   -h, --help       Show this help
 
-Existing /etc/antiddos/config.json and SQLite data are preserved.
+Existing /etc/logban/config.json and SQLite data are preserved.
 Fresh installations look for a readable SSH syslog file and detect Nginx logs
 when Nginx and Python 3 are available.
 The installer attempts to install missing prerequisites using the system package manager.
@@ -120,7 +121,7 @@ print_install_summary() {
     elif [[ -n "$web_origin" ]]; then
         summary_row OK '1;32' 'Web panel' "$web_origin"
     else
-        summary_row WARN '1;33' 'Web panel' 'Running. Check the URL with: sudo journalctl -u antiddos-web'
+        summary_row WARN '1;33' 'Web panel' 'Running. Check the URL with: sudo journalctl -u logban-web'
     fi
     if ((install_soft_block)); then
         if ((start_service)); then
@@ -175,13 +176,13 @@ print_install_summary() {
     Linux host:      /srv/logban/nginx-logs/{access.log,error.log}
     LogBan container: /logs/nginx/{access.log,error.log} (read-only)
 
-    LogBan on the host reads /etc/antiddos/config.json. On first install,
+    LogBan on the host reads /etc/logban/config.json. On first install,
     discovery runs nginx -T on the host. For a container access log, pass
     --log-file /srv/logban/nginx-logs/access.log. For both logs, use --no-start,
     set log_sources to the host paths, then rerun without --no-start.
 
     LogBan in Docker starts directly from Compose. Compose mounts
-    examples/docker-nginx-host/logban.container.json at /etc/antiddos/config.json.
+    examples/docker-nginx-host/logban.container.json at /etc/logban/config.json.
     Set log_sources to the paths under /logs/nginx in that config.
 EOF
     fi
@@ -363,7 +364,7 @@ wait_for_service() {
             fi
             if [[ "$messages" == *"msg=\"$marker\""* ]]; then
                 if [[ "$first_ready_pid" == "$pid" ]]; then
-                    if [[ "$unit" == antiddos-web.service && "$messages" =~ $origin_pattern ]]; then
+                    if [[ "$unit" == logban-web.service && "$messages" =~ $origin_pattern ]]; then
                         web_origin="${BASH_REMATCH[1]}"
                     fi
                     return 0
@@ -569,7 +570,7 @@ fi
 
 # Keep an existing soft-block installation intact when the operator upgrades
 # the main daemon without repeating --soft-block.
-if [[ -f "$challenge_unit_path" ]]; then
+if [[ -f "$challenge_unit_path" || -f /etc/systemd/system/antiddos-challenge.service ]]; then
     install_soft_block=1
 fi
 
@@ -595,20 +596,21 @@ if [[ -n "$log_file_override" ]]; then
     [[ "$log_file_override" == /* ]] || fail "--log-file must be an absolute path"
     [[ "$log_file_override" != *$'\n'* && "$log_file_override" != *$'\r'* ]] || fail "--log-file must be one line"
     named_sources_pattern='"log_sources"[[:space:]]*:[[:space:]]*\{[[:space:]]*"'
-    if [[ -f "$config_path" && $(<"$config_path") =~ $named_sources_pattern ]]; then
+    if { [[ -f "$config_path" ]] && [[ $(<"$config_path") =~ $named_sources_pattern ]]; } || \
+        { [[ -f "$legacy_config_path" ]] && [[ $(<"$legacy_config_path") =~ $named_sources_pattern ]]; }; then
         fail "--log-file cannot override named log_sources; edit the existing config instead"
     fi
 fi
 if [[ -n "$ssh_log_file" ]]; then
     [[ -z "$log_file_override" ]] || fail "--log-file selects single-source mode and cannot be combined with --ssh-log-file"
-    [[ ! -e "$config_path" && ! -L "$config_path" ]] || fail "--ssh-log-file applies only to first install; add the source in the panel or edit ${config_path}"
+    [[ ! -e "$config_path" && ! -L "$config_path" && ! -e "$legacy_config_path" && ! -L "$legacy_config_path" ]] || fail "--ssh-log-file applies only to first install; add the source in the panel or edit ${config_path}"
 fi
 if [[ "$release_version" != "latest" ]]; then
     [[ "$release_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || \
         fail "--version must look like v0.1.0"
 fi
 
-if [[ -f /etc/systemd/system/antiddos-web.service ]]; then
+if [[ -f /etc/systemd/system/logban-web.service || -f /etc/systemd/system/antiddos-web.service ]]; then
     install_web=1
 fi
 systemd_version="$(systemctl --version | awk 'NR == 1 { print $2 }')"
@@ -617,7 +619,7 @@ if [[ "$systemd_version" =~ ^[0-9]+$ ]] && ((systemd_version < 229)); then
 fi
 if ((install_web && start_service)) && [[ "$systemd_version" =~ ^[0-9]+$ ]] && ((systemd_version >= 247)); then
     install_soft_block=1
-    if [[ ! -e "$config_path" && ! -L "$config_path" && -z "$log_file_override" ]]; then
+    if [[ ! -e "$config_path" && ! -L "$config_path" && ! -e "$legacy_config_path" && ! -L "$legacy_config_path" && -z "$log_file_override" ]]; then
         auto_captcha=1
     fi
 fi
@@ -639,7 +641,7 @@ if ((migrate_from_nftables)) || ((install_web && !legacy_systemd)); then
 fi
 ensure_dependencies "${dependencies[@]}"
 
-build_dir="$(mktemp -d /tmp/antiddos-install.XXXXXX)"
+build_dir="$(mktemp -d /tmp/logban-install.XXXXXX)"
 config_tmp=""
 cleanup() {
     [[ -z "$config_tmp" ]] || rm -f -- "$config_tmp"
@@ -656,7 +658,7 @@ case "$(uname -m)" in
         ;;
 esac
 
-asset="antiddos-linux-${release_arch}.tar.gz"
+asset="logban-linux-${release_arch}.tar.gz"
 checksum_asset="${asset}.sha256"
 if [[ "$release_version" == "latest" ]]; then
     release_url="https://github.com/${github_repository}/releases/latest/download"
@@ -666,29 +668,30 @@ fi
 
 if ((use_local_build)); then
     echo "[1/7] Using the local build from ${checkout_dir}"
-    [[ -x "${checkout_dir}/antiddos" ]] || fail "local binary is missing; build it first with go build -o antiddos ./cmd/antiddos"
-    for payload in antiddos.service antiddos-legacy.service antiddos-legacy-modules.conf antiddos-web.service config.example.json config.security.example.json antiddos.env.example; do
+    [[ -x "${checkout_dir}/logban" ]] || fail "local binary is missing; build it first with go build -o logban ./cmd/logban"
+    for payload in logban.service logban-legacy.service logban-legacy-modules.conf logban-web.service config.example.json config.security.example.json logban.env.example; do
         [[ -f "${checkout_dir}/deploy/${payload}" ]] || fail "local checkout is missing deploy/${payload}"
     done
-    install -m 0755 "${checkout_dir}/antiddos" "${build_dir}/antiddos"
-    install -m 0644 "${checkout_dir}/deploy/antiddos.service" "${build_dir}/antiddos.service"
-    install -m 0644 "${checkout_dir}/deploy/antiddos-legacy.service" "${build_dir}/antiddos-legacy.service"
-    install -m 0644 "${checkout_dir}/deploy/antiddos-legacy-modules.conf" "${build_dir}/antiddos-legacy-modules.conf"
-    install -m 0644 "${checkout_dir}/deploy/antiddos-web.service" "${build_dir}/antiddos-web.service"
+    install -m 0755 "${checkout_dir}/logban" "${build_dir}/logban"
+    install -m 0644 "${checkout_dir}/deploy/logban.service" "${build_dir}/logban.service"
+    install -m 0644 "${checkout_dir}/deploy/logban-legacy.service" "${build_dir}/logban-legacy.service"
+    install -m 0644 "${checkout_dir}/deploy/logban-legacy-modules.conf" "${build_dir}/logban-legacy-modules.conf"
+    install -m 0644 "${checkout_dir}/deploy/logban-web.service" "${build_dir}/logban-web.service"
     install -m 0644 "${checkout_dir}/deploy/config.example.json" "${build_dir}/config.example.json"
     install -m 0644 "${checkout_dir}/deploy/config.security.example.json" "${build_dir}/config.security.example.json"
-    install -m 0644 "${checkout_dir}/deploy/antiddos.env.example" "${build_dir}/antiddos.env.example"
+    install -m 0644 "${checkout_dir}/deploy/logban.env.example" "${build_dir}/logban.env.example"
+    install -m 0755 "${script_dir}/migrate-legacy-install.sh" "${build_dir}/migrate-legacy-install.sh"
     if [[ -f "${script_dir}/discover-nginx-domains.py" ]]; then
         install -m 0644 "${script_dir}/discover-nginx-domains.py" "${build_dir}/discover-nginx-domains.py"
     fi
     if ((install_soft_block)); then
-        for payload in antiddos-challenge.service antiddos-soft-block.conf; do
+        for payload in logban-challenge.service logban-soft-block.conf; do
             [[ -f "${checkout_dir}/deploy/${payload}" ]] || fail "local checkout is missing deploy/${payload}"
             install -m 0644 "${checkout_dir}/deploy/${payload}" "${build_dir}/${payload}"
         done
     fi
 else
-    echo "[1/7] Downloading antiddos ${release_version} for linux/${release_arch}"
+    echo "[1/7] Downloading logban ${release_version} for linux/${release_arch}"
     curl --fail --location --silent --show-error \
         "${release_url}/${asset}" \
         --output "${build_dir}/${asset}"
@@ -702,10 +705,10 @@ else
     )
 fi
 
-for payload in antiddos antiddos.service antiddos-legacy.service antiddos-legacy-modules.conf config.example.json config.security.example.json antiddos.env.example; do
+for payload in logban logban.service logban-legacy.service logban-legacy-modules.conf config.example.json config.security.example.json logban.env.example; do
     [[ -f "${build_dir}/${payload}" ]] || fail "release archive is missing ${payload}"
 done
-log_source_help="$("${build_dir}/antiddos" log-sources --help 2>&1 || true)"
+log_source_help="$("${build_dir}/logban" log-sources --help 2>&1 || true)"
 ssh_discovery=0
 if [[ "$log_source_help" == *discover-ssh* ]]; then
     ssh_discovery=1
@@ -713,17 +716,20 @@ elif [[ -n "$ssh_log_file" ]]; then
     fail "this release does not support --ssh-log-file"
 fi
 if ((install_soft_block)); then
-    for payload in antiddos-challenge.service antiddos-soft-block.conf; do
+    for payload in logban-challenge.service logban-soft-block.conf; do
         [[ -f "${build_dir}/${payload}" ]] || fail "installation payload is missing ${payload}"
     done
 fi
 
 # Keep an existing web installation enabled and writable during upgrades.
-if [[ -f /etc/systemd/system/antiddos-web.service ]]; then
+if [[ -f /etc/systemd/system/logban-web.service ]]; then
     install_web=1
 fi
 if ((install_web)); then
-    [[ -f "${build_dir}/antiddos-web.service" ]] || fail "release has no web UI; install a release containing the web feature"
+    [[ -f "${build_dir}/logban-web.service" ]] || fail "release has no web UI; install a release containing the web feature"
+fi
+if [[ -x "${build_dir}/migrate-legacy-install.sh" ]]; then
+    "${build_dir}/migrate-legacy-install.sh"
 fi
 if ((migrate_from_nftables)); then
     echo "      Stopping ${service_name} for offline nftables migration"
@@ -767,23 +773,23 @@ echo "[3/7] Installing binary, units, and configuration templates"
 install -d -o root -g "$service_group" -m 0750 "$config_dir"
 install -d -o "$service_user" -g "$service_group" -m 0700 "$state_dir"
 if ((legacy_systemd)); then
-    install -d -o root -g "$service_group" -m 0750 /run/antiddos
+    install -d -o root -g "$service_group" -m 0750 /run/logban
 fi
 
-install -o root -g root -m 0755 "${build_dir}/antiddos" "${binary_path}.new"
+install -o root -g root -m 0755 "${build_dir}/logban" "${binary_path}.new"
 mv -f "${binary_path}.new" "$binary_path"
 if ((legacy_systemd)); then
     echo "      Using legacy systemd unit (systemd ${systemd_version}); firewall actions run as root"
-    install -o root -g root -m 0644 "${build_dir}/antiddos-legacy.service" "$unit_path"
+    install -o root -g root -m 0644 "${build_dir}/logban-legacy.service" "$unit_path"
     install -d -m 0755 /etc/modules-load.d
-    install -o root -g root -m 0644 "${build_dir}/antiddos-legacy-modules.conf" /etc/modules-load.d/antiddos-legacy.conf
+    install -o root -g root -m 0644 "${build_dir}/logban-legacy-modules.conf" /etc/modules-load.d/logban-legacy.conf
     if command -v modprobe >/dev/null; then
         for module in ip_tables iptable_filter ip6_tables ip6table_filter ip_set ip_set_hash_ip xt_set; do
             modprobe "$module" || echo "WARNING: could not load kernel module ${module}; firewall backend may be unavailable" >&2
         done
     fi
 else
-    install -o root -g root -m 0644 "${build_dir}/antiddos.service" "$unit_path"
+    install -o root -g root -m 0644 "${build_dir}/logban.service" "$unit_path"
 fi
 
 if ((install_soft_block)); then
@@ -806,9 +812,9 @@ if ((install_soft_block)); then
         chmod 0600 "$challenge_keys_path"
         echo "      Preserved existing challenge keys"
     fi
-    install -o root -g root -m 0644 "${build_dir}/antiddos-challenge.service" "$challenge_unit_path"
+    install -o root -g root -m 0644 "${build_dir}/logban-challenge.service" "$challenge_unit_path"
     install -d -o root -g root -m 0755 "$soft_block_dropin_dir"
-    install -o root -g root -m 0644 "${build_dir}/antiddos-soft-block.conf" "$soft_block_dropin_path"
+    install -o root -g root -m 0644 "${build_dir}/logban-soft-block.conf" "$soft_block_dropin_path"
 fi
 
 install -o root -g root -m 0644 "${build_dir}/config.security.example.json" "${config_dir}/config.security.example.json"
@@ -818,7 +824,7 @@ if ((install_web)); then
         groupadd --system "$web_group"
     fi
     if ! getent passwd "$web_user" >/dev/null; then
-        useradd --system --gid "$web_group" --home-dir /var/lib/antiddos-web --shell /usr/sbin/nologin "$web_user"
+        useradd --system --gid "$web_group" --home-dir /var/lib/logban-web --shell /usr/sbin/nologin "$web_user"
     fi
     usermod -a -G "$service_group" "$web_user"
     if ((install_soft_block)); then
@@ -828,12 +834,12 @@ if ((install_web)); then
 fi
 
 if [[ -n "$log_file_override" ]]; then
-    printf 'ANTIDDOS_LOG_FILE=%s\n' "$log_file_override" >"${environment_path}.new"
+    printf 'LOGBAN_LOG_FILE=%s\n' "$log_file_override" >"${environment_path}.new"
     chown root:"$service_group" "${environment_path}.new"
     chmod 0640 "${environment_path}.new"
     mv -f "${environment_path}.new" "$environment_path"
 elif [[ ! -e "$environment_path" ]]; then
-    install -o root -g "$service_group" -m 0640 "${build_dir}/antiddos.env.example" "$environment_path"
+    install -o root -g "$service_group" -m 0640 "${build_dir}/logban.env.example" "$environment_path"
 fi
 
 chown -R "$service_user":"$service_group" "$state_dir"
@@ -841,7 +847,7 @@ chmod 0770 "$state_dir"
 
 configured_log="$log_file_override"
 if [[ -z "$configured_log" && -r "$environment_path" ]]; then
-    configured_log="$(sed -n 's/^[[:space:]]*ANTIDDOS_LOG_FILE[[:space:]]*=[[:space:]]*//p' "$environment_path" | tail -n 1)"
+    configured_log="$(sed -n 's/^[[:space:]]*LOGBAN_LOG_FILE[[:space:]]*=[[:space:]]*//p' "$environment_path" | tail -n 1)"
     configured_log="${configured_log%\"}"
     configured_log="${configured_log#\"}"
 fi
@@ -880,7 +886,7 @@ else
     config_tmp="$(mktemp "${config_path}.XXXXXX")"
     config_source=""
     if [[ -n "$configured_log" ]]; then
-        [[ -z "$ssh_log_file" ]] || fail "remove the existing ANTIDDOS_LOG_FILE override to use --ssh-log-file"
+        [[ -z "$ssh_log_file" ]] || fail "remove the existing LOGBAN_LOG_FILE override to use --ssh-log-file"
         printf '{"log_file":"%s","block_mode":"dry_run","block_tcp_ports":[80,443]}\n' "$(json_escape "$configured_log")" >"$config_tmp"
         config_source="the manually configured log"
     else
@@ -941,7 +947,7 @@ if ((auto_nginx_captcha && auto_captcha && !skip_nginx_setup)) && [[ -f "${build
     if grep -Fq -- '--provision-captcha' "$provisioner"; then
         echo "      Preparing CAPTCHA for a supported HTTPS virtual host"
         if python3 "$provisioner" --provision-captcha "$config_path" \
-            --antiddos "$binary_path" --service-user "$service_user"; then
+            --logban "$binary_path" --service-user "$service_user"; then
             captcha_prepared=1
         else
             echo "      CAPTCHA checker installed; this Nginx layout needs site configuration." >&2
@@ -950,8 +956,8 @@ if ((auto_nginx_captcha && auto_captcha && !skip_nginx_setup)) && [[ -f "${build
 fi
 
 if ((install_soft_block)) && [[ -f "${build_dir}/discover-nginx-domains.py" ]]; then
-    install -d -o root -g root -m 0755 /usr/local/libexec/antiddos
-    install -o root -g root -m 0644 "${build_dir}/discover-nginx-domains.py" /usr/local/libexec/antiddos/nginx-setup.py
+    install -d -o root -g root -m 0755 /usr/local/libexec/logban
+    install -o root -g root -m 0644 "${build_dir}/discover-nginx-domains.py" /usr/local/libexec/logban/nginx-setup.py
 fi
 
 if ((auto_nginx_captcha && install_soft_block && start_service && !captcha_prepared && !skip_nginx_setup)) && [[ -f "${build_dir}/discover-nginx-domains.py" ]] &&
@@ -974,10 +980,10 @@ then
 fi
 
 if ((install_web)); then
-    install -o root -g root -m 0644 "${build_dir}/antiddos-web.service" /etc/systemd/system/antiddos-web.service
-    install -d -o "$web_user" -g "$web_group" -m 0700 /var/lib/antiddos-web
+    install -o root -g root -m 0644 "${build_dir}/logban-web.service" /etc/systemd/system/logban-web.service
+    install -d -o "$web_user" -g "$web_group" -m 0700 /var/lib/logban-web
     # Only the daemon may atomically replace the config. The web process can
-    # request validated whitelist edits through /run/antiddos/web.sock.
+    # request validated whitelist edits through /run/logban/web.sock.
     chown "$service_user":root "$config_dir"
     chmod 0750 "$config_dir"
     chown "$service_user":"$service_group" "$config_path"
@@ -986,7 +992,7 @@ if ((install_web)); then
 	# Verify the daemon can create its atomic replacement before claiming that
 	# the web UI is usable; a preserved directory can otherwise retain an old
 	# root-owned mode and make every UI save fail at runtime.
-	if ! runuser -u "$service_user" -- sh -c 'probe="$1/.antiddos-write-probe.$$"; (umask 077; : > "$probe") && rm -f -- "$probe"' sh "$config_dir"; then
+	if ! runuser -u "$service_user" -- sh -c 'probe="$1/.logban-write-probe.$$"; (umask 077; : > "$probe") && rm -f -- "$probe"' sh "$config_dir"; then
 		fail "${service_user} cannot atomically replace ${config_path}; check ownership and mode of ${config_dir}"
 	fi
     echo "      Web enabled: rule and whitelist edits are isolated behind the daemon API"
@@ -994,7 +1000,7 @@ fi
 
 prepare_automatic_history_access() {
     local exec_start
-    exec_start="$(systemctl show antiddos-web.service -p ExecStart --value)" ||
+    exec_start="$(systemctl show logban-web.service -p ExecStart --value)" ||
         fail "cannot read the web service command"
     if [[ "$exec_start" =~ [[:space:]]--history-(config|root|output-dir)([[:space:]]|=) ]]; then
         return
@@ -1083,7 +1089,7 @@ PYTHON
 prepare_web_history_directories() {
     local exec_start flag pattern path
     local -a directories=()
-    exec_start="$(systemctl show antiddos-web.service -p ExecStart --value)" ||
+    exec_start="$(systemctl show logban-web.service -p ExecStart --value)" ||
         fail "cannot read the web service command"
     for flag in work-dir output-dir; do
         pattern="[[:space:]]--history-$flag([[:space:]]+|=)(/[A-Za-z0-9._/-]+)[[:space:]]"
@@ -1226,10 +1232,10 @@ if ((install_web)); then
     else
         echo "Preserved existing web users: ${web_users_db}"
     fi
-    systemctl enable antiddos-web.service >/dev/null
+    systemctl enable logban-web.service >/dev/null
     web_startup_since="$(date '+%Y-%m-%d %H:%M:%S')"
-    systemctl restart antiddos-web.service || service_start_failed antiddos-web.service "systemd could not start the web interface"
-    wait_for_service antiddos-web.service "$web_startup_since" "web interface started"
+    systemctl restart logban-web.service || service_start_failed logban-web.service "systemd could not start the web interface"
+    wait_for_service logban-web.service "$web_startup_since" "web interface started"
 fi
 
 wait_for_service "$service_name" "$startup_since" "service started"

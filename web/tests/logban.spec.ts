@@ -61,7 +61,7 @@ test('rule edits persist on backend and after reload; server validation stays vi
  await page.locator('#rule-path').fill('^/persisted$');
  await page.locator('#rule-save').click();
  await expect(page.locator('#rule-modal')).not.toBeVisible();
- await expect(page.locator('#backend-status')).toContainText('sudo systemctl restart antiddos');
+ await expect(page.locator('#backend-status')).toContainText('sudo systemctl restart logban');
  let config=await (await page.request.get('/api/config')).json();
  expect(config.config.rules.find((r:any)=>r.id==='homepage').path_regex).toBe('^/persisted$');
  await page.reload();
@@ -197,7 +197,7 @@ test('create, toggle and delete rule use the daemon configuration',async({page})
 });
 
 test('new source is persisted with a disabled monitor rule',async({page})=>{
- const artifact=process.env.ANTIDDOS_E2E_ARTIFACT || '../runtime/web-e2e';
+ const artifact=process.env.LOGBAN_E2E_ARTIFACT || '../runtime/web-e2e';
  const fixture=JSON.parse(readFileSync(artifact+'/fixture.json','utf8'));
  const path=fixture.dir+'/added.log';writeFileSync(path,'');
  await login(page);await page.goto('/#sources');
@@ -249,7 +249,7 @@ test('CAPTCHA preparation saves site and source without editing JSON', async ({p
  await page.locator('#rule-captcha-prepare').click();
  await expect(page.locator('#rule-captcha-prepare-status')).toContainText('Конфигурация сохранена');
  await expect(page.locator('#rule-source')).toHaveValue('main-captcha');
- await expect(page.locator('#rule-captcha-command')).toContainText('/usr/local/libexec/antiddos/nginx-setup.py --connect-site main-captcha');
+ await expect(page.locator('#rule-captcha-command')).toContainText('/usr/local/libexec/logban/nginx-setup.py --connect-site main-captcha');
  await expect(page.locator('#rule-captcha-command')).toContainText('--apply && sudo nginx -t');
  await expect(page.locator('#rule-captcha-host')).toHaveValue('example.test');
  await expect(page.locator('#rule-captcha-domain-fields')).toBeVisible();
@@ -268,7 +268,7 @@ test('CAPTCHA preparation saves site and source without editing JSON', async ({p
  await expect(page.locator('#rule-captcha-extend-button')).toBeVisible();
  await page.locator('#rule-captcha-extend-button').click();
  await expect(page.locator('#rule-captcha-prepare-status')).toContainText('Поддомены добавлены');
- await expect(page.locator('#rule-captcha-command')).toContainText('antiddos-ui-source-captcha-subdomains');
+ await expect(page.locator('#rule-captcha-command')).toContainText('logban-ui-source-captcha-subdomains');
  const updated = await (await page.request.get('/api/config')).json();
  expect(updated.config.soft_block.sites['ui-source-captcha'].hosts).toEqual(['store.test','*.store.test']);
  expect(updated.config.soft_block.sites['ui-source-captcha'].log_sources).toEqual(['ui-source-captcha']);

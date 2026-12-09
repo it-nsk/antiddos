@@ -42,7 +42,7 @@ def wait_path(path, process):
     raise RuntimeError(f"socket not ready: {path}")
 
 def main(binary):
-    with tempfile.TemporaryDirectory(prefix="antiddos-wildcard-") as temp:
+    with tempfile.TemporaryDirectory(prefix="logban-wildcard-") as temp:
         root = Path(temp)
         site = "web_access-captcha"
         log = root / "captcha.log"
@@ -50,13 +50,13 @@ def main(binary):
         snippets = root / "snippets"
         feedpath = root / "feed.sock"
         checkpath = root / "check" / "check.sock"
-        cfg = {"log_sources":{"web":{"path":str(log),"format":"nginx_custom","log_format":'$remote_addr [$time_local] "$request" $status $antiddos_response_origin'}},"database_path":str(root/"state.sqlite"),"start_position":"end","block_mode":"hybrid","block_duration":"2m","soft_block":{"cookie_ttl":"30m","sites":{site:{"hosts":["example.test","*.example.test"],"log_sources":["web"]}}},"engine":{"rules":[{"id":"trigger","action":"soft_block","log_source":"web","path_regex":"^/trigger$","query_regex":"^captcha-test=isolated$","window":"5s","threshold":1,"group_by":"ip"}]}}
+        cfg = {"log_sources":{"web":{"path":str(log),"format":"nginx_custom","log_format":'$remote_addr [$time_local] "$request" $status $logban_response_origin'}},"database_path":str(root/"state.sqlite"),"start_position":"end","block_mode":"hybrid","block_duration":"2m","soft_block":{"cookie_ttl":"30m","sites":{site:{"hosts":["example.test","*.example.test"],"log_sources":["web"]}}},"engine":{"rules":[{"id":"trigger","action":"soft_block","log_source":"web","path_regex":"^/trigger$","query_regex":"^captcha-test=isolated$","window":"5s","threshold":1,"group_by":"ip"}]}}
         cfg["soft_block"]["cookie_ttl"] = "1m"
         cfg["engine"]["ignore_ips"] = ["127.0.0.2"]
         conf.write_text(json.dumps(cfg))
         subprocess.run([binary,"nginx-snippet","--config",str(conf),"--site",site,"--output",str(snippets),"--write"],check=True)
         server_file = snippets / "server-context.conf"
-        server_file.write_text(server_file.read_text().replace("/run/antiddos-challenge-check/check.sock",str(checkpath)))
+        server_file.write_text(server_file.read_text().replace("/run/logban-challenge-check/check.sock",str(checkpath)))
         app = http.server.ThreadingHTTPServer(("127.0.0.1",0),App)
         threading.Thread(target=app.serve_forever,daemon=True).start()
         php_binary = shutil.which("php-fpm8.4") or shutil.which("php-fpm8.3") or shutil.which("php-fpm")
@@ -103,11 +103,11 @@ include {snippets}/fastcgi-location.conf;
 include /etc/nginx/fastcgi_params;
 fastcgi_param SCRIPT_FILENAME {php};
 fastcgi_pass 127.0.0.1:{php_port};
-access_log {log} antiddos_{site}_web if=$antiddos_{variable}_host;
+access_log {log} logban_{site}_web if=$logban_{variable}_host;
 }}
 location / {{
 include {snippets}/proxy-location.conf;
-access_log {log} antiddos_{site}_web if=$antiddos_{variable}_host;
+access_log {log} logban_{site}_web if=$logban_{variable}_host;
 proxy_pass http://127.0.0.1:{app.server_port};
 }}
 }}
@@ -170,7 +170,7 @@ proxy_pass http://127.0.0.1:{app.server_port};
                 try:
                     with socket.socket(socket.AF_UNIX) as sock:
                         sock.settimeout(1); sock.connect(str(checkpath))
-                        sock.sendall(b'GET /__antiddos_check HTTP/1.1\r\nHost: localhost\r\nX-AntiDDoS-Host: example.test\r\nX-AntiDDoS-Authority: example.test\r\nX-AntiDDoS-Scheme: https\r\nX-AntiDDoS-IP: 127.0.0.1\r\nX-AntiDDoS-URI: /\r\nConnection: close\r\n\r\n')
+                        sock.sendall(b'GET /__logban_check HTTP/1.1\r\nHost: localhost\r\nX-LogBan-Host: example.test\r\nX-LogBan-Authority: example.test\r\nX-LogBan-Scheme: https\r\nX-LogBan-IP: 127.0.0.1\r\nX-LogBan-URI: /\r\nConnection: close\r\n\r\n')
                         if b' 403 ' in sock.recv(256): break
                 except OSError: pass
                 if daemon.poll() is not None: raise RuntimeError("LogBan daemon exited")

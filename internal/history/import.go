@@ -21,12 +21,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/it-nsk/antiddos/internal/config"
-	"github.com/it-nsk/antiddos/internal/engine"
-	"github.com/it-nsk/antiddos/internal/metrics"
-	"github.com/it-nsk/antiddos/internal/parser"
-	"github.com/it-nsk/antiddos/internal/request"
-	"github.com/it-nsk/antiddos/internal/storage"
+	"github.com/it-nsk/logban/internal/config"
+	"github.com/it-nsk/logban/internal/engine"
+	"github.com/it-nsk/logban/internal/metrics"
+	"github.com/it-nsk/logban/internal/parser"
+	"github.com/it-nsk/logban/internal/request"
+	"github.com/it-nsk/logban/internal/storage"
 )
 
 const importAlgorithmVersion = "history-import-v4-response-time-published"
@@ -238,7 +238,7 @@ func Import(ctx context.Context, options ImportOptions) (ImportResult, error) {
 			return ImportResult{}, fmt.Errorf("output filesystem: %w", err)
 		}
 	}
-	sortDirectory, err := os.MkdirTemp(tempRoot, ".antiddos-history-sort-")
+	sortDirectory, err := os.MkdirTemp(tempRoot, ".logban-history-sort-")
 	if err != nil {
 		return ImportResult{}, fmt.Errorf("create sort directory: %w", err)
 	}

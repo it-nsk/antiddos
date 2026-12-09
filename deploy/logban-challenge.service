@@ -1,15 +1,15 @@
 [Unit]
-Description=AntiDDoS soft-block challenge checker
-After=antiddos.service
-Wants=antiddos.service
+Description=LogBan soft-block challenge checker
+After=logban.service
+Wants=logban.service
 
 [Service]
 Type=simple
-User=antiddos-challenge
-Group=antiddos-check
-SupplementaryGroups=antiddos-soft-feed antiddos-challenge-read
-LoadCredential=keys.json:/etc/antiddos-challenge/keys.json
-ExecStart=/usr/local/bin/antiddos challenge
+User=logban-challenge
+Group=logban-check
+SupplementaryGroups=logban-soft-feed logban-challenge-read
+LoadCredential=keys.json:/etc/logban-challenge/keys.json
+ExecStart=/usr/local/bin/logban challenge
 Restart=on-failure
 RestartSec=2s
 TimeoutStopSec=10s
@@ -29,9 +29,9 @@ RestrictAddressFamilies=AF_UNIX
 LockPersonality=true
 TasksMax=320
 MemoryMax=256M
-RuntimeDirectory=antiddos-challenge-check antiddos-challenge-admin
+RuntimeDirectory=logban-challenge-check logban-challenge-admin
 RuntimeDirectoryMode=0750
-StateDirectory=antiddos-challenge
+StateDirectory=logban-challenge
 StateDirectoryMode=0700
 UMask=0007
 

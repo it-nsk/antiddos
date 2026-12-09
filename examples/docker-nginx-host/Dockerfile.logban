@@ -2,18 +2,18 @@ FROM alpine:3.23 AS release
 ARG LOGBAN_VERSION=v0.8.15
 WORKDIR /release
 RUN set -eu; \
-    asset=antiddos-linux-amd64.tar.gz; \
-    base_url="https://github.com/it-nsk/antiddos/releases/download/${LOGBAN_VERSION}"; \
+    asset=logban-linux-amd64.tar.gz; \
+    base_url="https://github.com/it-nsk/logban/releases/download/${LOGBAN_VERSION}"; \
     wget -q "${base_url}/${asset}"; \
     wget -q "${base_url}/${asset}.sha256"; \
     sha256sum -c "${asset}.sha256"; \
-    tar -xzf "$asset" ./antiddos
+    tar -xzf "$asset" ./logban
 
 FROM alpine:3.23
-RUN addgroup -g 10001 antiddos \
-    && adduser -D -H -u 10001 -G antiddos antiddos \
-    && install -d -o antiddos -g antiddos -m 0750 /var/lib/antiddos
-COPY --from=release /release/antiddos /usr/local/bin/antiddos
-USER antiddos:antiddos
-ENTRYPOINT ["/usr/local/bin/antiddos"]
-CMD ["run", "--config", "/etc/antiddos/config.json"]
+RUN addgroup -g 10001 logban \
+    && adduser -D -H -u 10001 -G logban logban \
+    && install -d -o logban -g logban -m 0750 /var/lib/logban
+COPY --from=release /release/logban /usr/local/bin/logban
+USER logban:logban
+ENTRYPOINT ["/usr/local/bin/logban"]
+CMD ["run", "--config", "/etc/logban/config.json"]

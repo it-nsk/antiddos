@@ -28,9 +28,9 @@ services:
     security_opt: ["no-new-privileges:true"]
     volumes:
       - /srv/logban/nginx-logs:/logs/nginx:ro,z
-      - ./logban.container.json:/etc/antiddos/config.json:ro,Z
+      - ./logban.container.json:/etc/logban/config.json:ro,Z
       - /etc/localtime:/etc/localtime:ro
-      - logban-data:/var/lib/antiddos
+      - logban-data:/var/lib/logban
 
 volumes:
   logban-data:

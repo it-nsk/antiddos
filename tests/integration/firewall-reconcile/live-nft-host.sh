@@ -3,24 +3,24 @@
 set -Eeuo pipefail
 [[ $EUID == 0 ]] || { echo 'Run with sudo' >&2; exit 2; }
 root=$(cd "$(dirname "$0")/../../.." && pwd)
-work=$(mktemp -d /tmp/antiddos-live-nft.XXXXXX)
-cp -p /etc/antiddos/config.json "$work/config.json"
+work=$(mktemp -d /tmp/logban-live-nft.XXXXXX)
+cp -p /etc/logban/config.json "$work/config.json"
 echo "Original configuration saved in $work/config.json"
 restore() {
   result=$?
   trap - EXIT
-  cp -p "$work/config.json" /etc/antiddos/config.json || { echo "RESTORE FAILED: $work/config.json" >&2; exit 1; }
-  systemctl restart antiddos || { echo 'Service restart failed during restore' >&2; exit 1; }
+  cp -p "$work/config.json" /etc/logban/config.json || { echo "RESTORE FAILED: $work/config.json" >&2; exit 1; }
+  systemctl restart logban || { echo 'Service restart failed during restore' >&2; exit 1; }
   echo 'Original configuration restored; backup retained.'
   exit "$result"
 }
 trap restore EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-systemctl stop antiddos
+systemctl stop logban
 python3 - <<'PY'
 import json
-p='/etc/antiddos/config.json'
+p='/etc/logban/config.json'
 with open(p) as f: c=json.load(f)
 c['block_mode']='nftables'
 c['block_tcp_ports']=[65530]
@@ -28,7 +28,7 @@ with open(p,'w') as f:
     json.dump(c,f,ensure_ascii=False,indent=2)
     f.write('\n')
 PY
-systemctl start antiddos
+systemctl start logban
 # Type=simple reports started before the launcher has initialized nftables.
 bash "$root/tests/integration/firewall-reconcile/live-host.sh" --live
 python3 "$root/tests/integration/firewall-reconcile/live-whitelist.py"
