@@ -18,7 +18,7 @@
 и Docker Compose plugin:
 
 ```sh
-release_tag=v0.8.25
+release_tag=v0.8.26
 git clone --depth 1 --branch "$release_tag" \
   https://github.com/it-nsk/logban.git logban
 cd logban

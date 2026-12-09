@@ -180,6 +180,15 @@ for legacy_path in "$old_bin" "$old_cfg" "$old_state" "$old_env" "$old_web_env" 
         fi
     fi
 done
+if [[ -d "$new_web_dropin" ]]; then
+    for override in "$new_web_dropin"/*.conf; do
+        [[ -f "$override" ]] || continue
+        if grep -qE 'ANTIDDOS_WEB_|/usr/local/bin/antiddos|/var/lib/antiddos(/|$)|/var/lib/antiddos-web|/etc/antiddos|/run/antiddos' "$override"; then
+            legacy_install=1
+            break
+        fi
+    done
+fi
 if (( ! legacy_install )); then
     say 'no legacy antiddos installation found; nothing to migrate'
     if [[ ! -d "$new_web_env" || -L "$new_web_env" ]]; then
@@ -272,15 +281,26 @@ for env_file in "$new_env" "$new_web_env"; do
     fi
 done
 
-# Drop-ins can override the listener or origin with the old variable names.
-# Rewrite only those references and retain a per-file backup for rollback.
+# Drop-ins can override the listener or run the web process with legacy paths.
+# Rewrite those references and retain a per-file backup for rollback.
 if [[ -d "$new_web_dropin" ]]; then
     for override in "$new_web_dropin"/*.conf; do
         [[ -f "$override" ]] || continue
-        if grep -q 'ANTIDDOS_WEB_' "$override"; then
+        if grep -qE 'ANTIDDOS_WEB_|/usr/local/bin/antiddos|/var/lib/antiddos(/|$)|/var/lib/antiddos-web|/etc/antiddos|/run/antiddos' "$override"; then
             cp -a -- "$override" "${override}.legacy-${stamp}"
-            sed -i 's/ANTIDDOS_WEB_/LOGBAN_WEB_/g' "$override"
-            say "renamed legacy web environment references in ${override}; backup is ${override}.legacy-${stamp}"
+            sed -i \
+                -e 's/ANTIDDOS_WEB_/LOGBAN_WEB_/g' \
+                -e 's#/usr/local/bin/antiddos#/usr/local/bin/logban#g' \
+                -e 's#/var/lib/antiddos-web#/var/lib/logban-web#g' \
+                -e 's#/var/lib/antiddos/#/var/lib/logban/#g' \
+                -e 's#/var/lib/antiddos\([[:space:]]\|$\)#/var/lib/logban\1#g' \
+                -e 's#/etc/antiddos#/etc/logban#g' \
+                -e 's#/run/antiddos-soft-feed/#/run/logban-soft-feed/#g' \
+                -e 's#/run/antiddos-challenge-check/#/run/logban-challenge-check/#g' \
+                -e 's#/run/antiddos-challenge-admin/#/run/logban-challenge-admin/#g' \
+                -e 's#/run/antiddos/#/run/logban/#g' \
+                "$override"
+            say "renamed legacy web unit references in ${override}; backup is ${override}.legacy-${stamp}"
         fi
     done
 fi
