@@ -34,7 +34,7 @@ jq -e '
   any(.engine.rules[]; .id == "homepage" and .path_regex == "^/$" and .window == "5s" and .threshold == 5 and .group_by == "ip")
 ' "$config_file" >/dev/null || fail "expected nftables mode, 1m duration, port 443, empty whitelist, and homepage ip rule (5 requests / 5s)"
 
-nft list table inet logban >/dev/null 2>&1 || fail "LogBan nftables table is missing"
+nft list table inet antiddos >/dev/null 2>&1 || fail "LogBan nftables table is missing"
 systemctl show "$service" -p MainPID --value | grep -Eq '^[1-9][0-9]*$' || fail "logban has no MainPID"
 
 effective_log=$(jq -r '.log_file' "$config_file")

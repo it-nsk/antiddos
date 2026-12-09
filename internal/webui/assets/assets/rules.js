@@ -44,21 +44,8 @@ function initRules(samples, sourceList) {
     const currentSite = Object.entries(configState.config.soft_block?.sites || {}).find(([, site]) => site.log_sources.includes(source));
     const host = get('captcha-host').value.trim().toLowerCase();
     if (currentSite) {
-      if (!host) { status.textContent = 'Укажите домен сайта.'; return; }
-      get('captcha-prepare').disabled = true;
-      try {
-        await saveConfig({prepare_captcha:{source, host, cookie_ttl:get('captcha-ttl').value, include_subdomains:get('captcha-subdomains').checked}});
-        updateCaptchaSetup();
-        status.textContent = 'Домен сохранён. Проверьте команды подключения Nginx ниже.';
-      } catch (error) { status.textContent = 'Не удалось сохранить домен: ' + error.message; }
-      finally { get('captcha-prepare').disabled = false; }
-      return;
-    }
-    const existing = Object.entries(configState.config.soft_block?.sites || {}).find(([, site]) => site.log_sources.includes(source));
-    if (existing) {
-      get('source').value = source;
       updateCaptchaSetup();
-      status.textContent = 'Выбран существующий сайт: ' + existing[1].hosts.join(', ') + '. Проверьте подключение Nginx и сохраните правило.';
+      status.textContent = 'Выбран существующий сайт: ' + currentSite[1].hosts.join(', ') + '. Проверьте подключение Nginx и сохраните правило.';
       return;
     }
     if (!host) { status.textContent = 'Укажите домен сайта.'; return; }
@@ -302,11 +289,9 @@ function initRules(samples, sourceList) {
       get('captcha-source-hint').textContent = 'Сайт: ' + site[1].hosts.join(', ') + ' · источник: ' + sourceID + '. Сохраните правило для применения.';
       // Keep the selected domain editable after preparation. This is also the
       // recovery path when an operator picked the wrong vhost or host pattern.
-      get('captcha-domain-fields').hidden = false;
-      get('captcha-host').value = site[1].hosts.find(host => !host.startsWith('*.')) || '';
-      get('captcha-subdomains').checked = site[1].hosts.some(host => host.startsWith('*.'));
+      get('captcha-domain-fields').hidden = true;
       get('captcha-prepare').hidden = false;
-      get('captcha-prepare').textContent = 'Сохранить домен и поддомены';
+      get('captcha-prepare').textContent = 'Использовать существующий CAPTCHA-сайт';
       const eligible = site[1].hosts.filter(host => !host.startsWith('*.') && !site[1].hosts.includes('*.' + host));
       get('captcha-extend-host').replaceChildren(...eligible.map(host => new Option(host, host)));
       get('captcha-extend').hidden = !eligible.length;
@@ -320,7 +305,8 @@ function initRules(samples, sourceList) {
       get('captcha-source-hint').textContent = 'Выберите источник access log.';
       return;
     }
-    if (source.format !== 'nginx_custom' || !source.log_format?.includes('$logban_response_origin')) {
+    const hasResponseOrigin = source.log_format?.includes('$logban_response_origin') || source.log_format?.includes('$antiddos_response_origin');
+    if (source.format !== 'nginx_custom' || !hasResponseOrigin) {
       get('captcha-setup').hidden = true;
       get('captcha-source-hint').textContent = 'Источник «' + sourceID + '» имеет формат ' + source.format + '. Выберите источник HTTP access log.';
       return;
@@ -437,8 +423,11 @@ function initRules(samples, sourceList) {
       durationDirty.block = true;
     }
     const command = {
-      nftables: 'nft add element inet logban blocked { <IP> timeout <срок> }',
-      iptables: 'ipset add logban-blocked <IP> timeout <срок>',
+      // Keep these examples aligned with the compatibility names used by the
+      // daemon. Existing installations retain the antiddos nftables table and
+      // ipset names across the LogBan rename.
+      nftables: 'nft add element inet antiddos blocked_ipv4 { <IP> timeout <срок> }',
+      iptables: 'ipset add antiddos_blocked_ipv4 <IP> timeout <срок>',
       soft_block: 'CAPTCHA-проверка через Nginx; cookie TTL: ' + (get('captcha-ttl').value || '30m')
     }[action];
     get('action-command').hidden = !command;

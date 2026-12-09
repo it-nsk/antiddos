@@ -68,8 +68,9 @@ set -Eeuo pipefail
 groupadd --system logban
 groupadd --system logban-soft-feed
 groupadd --system logban-check
+groupadd --system logban-challenge-read
 useradd --system --gid logban logban
-useradd --system --gid logban-check --groups logban-soft-feed logban-challenge
+useradd --system --gid logban-check --groups logban-soft-feed,logban-challenge-read logban-challenge
 useradd --system --gid logban-check nginx-probe
 install -d -o root -g root -m 0755 /etc/logban /etc/logban-challenge
 install -d -o root -g root -m 0755 /run/credentials

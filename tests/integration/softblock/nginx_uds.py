@@ -83,7 +83,7 @@ try:
     secret=lambda:base64.b64encode(os.urandom(32)).decode()
     (d/'keys.json').write_text(json.dumps({'provider_secret':secret(),'current':{'id':'temporary','secret':secret()},'previous':[]})); (d/'keys.json').chmod(0o600)
     feedpath=d/'feed.sock'; checkpath=d/'check'/'check.sock'; upstream=port(); fastcgi=port(); https=port()
-    checker=start('checker',[str(d/'logban'),'challenge','--credential-file',str(d/'keys.json'),'--feed-socket',str(feedpath),'--check-socket',str(checkpath),'--check-group',grp.getgrgid(os.getgid()).gr_name]); waitpath(checkpath,checker)
+    checker=start('checker',[str(d/'logban'),'challenge','--credential-file',str(d/'keys.json'),'--feed-socket',str(feedpath),'--check-socket',str(checkpath),'--check-group',grp.getgrgid(os.getgid()).gr_name,'--admin-socket',str(d/'admin'/'admin.sock'),'--admin-group',grp.getgrgid(os.getgid()).gr_name,'--metrics-db',str(d/'metrics.sqlite')]); waitpath(checkpath,checker)
     app=start('upstream',[sys.executable,str(ROOT/'tests/integration/softblock/nginx_contract.py'),'--serve','upstream',str(upstream)])
     php_script=d/'fixture.php'
     php_script.write_text('<?php\nheader("Content-Type: application/json");\n$uri=$_SERVER["REQUEST_URI"] ?? "";\nforeach ([401,403,429,500] as $status) { if (str_contains($uri, "/".$status)) { http_response_code($status); break; } }\necho json_encode(["method"=>$_SERVER["REQUEST_METHOD"] ?? "", "uri"=>$uri, "body"=>file_get_contents("php://input")]);\n')

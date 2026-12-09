@@ -13,10 +13,10 @@ const password='test-only-long-password';
 for(const role of ['admin','viewer'])execFileSync(bin,['user','add','--users-db',users,'--role',role,'--password-stdin',role],{input:password+'\n'});
 const log1=path.join(dir,'one.log'),log2=path.join(dir,'two.log');
 const rules=[{id:'homepage',log_source:'main',path_regex:'^/$',window:'5s',threshold:5,group_by:'ip',ignore_ips:[]},{id:'login',log_source:'admin',path_regex:'^/login$',window:'5s',threshold:5,group_by:'ip',ignore_ips:['198.51.100.7']}];
-writeFileSync(config,JSON.stringify({log_sources:{main:log1,admin:log2},database_path:path.join(dir,'stats.sqlite'),start_position:'end',block_mode:'dry_run',block_duration:'1m',engine:{ignore_ips:['192.0.2.100'],rules}},null,2),{mode:0o600});
-function line(time,ip,uri){const d=new Date(time);const stamp=`${String(d.getUTCDate()).padStart(2,'0')}/${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getUTCMonth()]}/${d.getUTCFullYear()}:${d.toISOString().slice(11,19)} +0000`;return `${ip} - - [${stamp}] "GET ${uri} HTTP/1.1" 200 1024 "-" "web-e2e"\n`}
+writeFileSync(config,JSON.stringify({log_sources:{main:{path:log1,format:'nginx_custom',log_format:'log_format logban \'$remote_addr [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" $logban_response_origin\';'},admin:log2},database_path:path.join(dir,'stats.sqlite'),start_position:'end',block_mode:'dry_run',block_duration:'1m',engine:{ignore_ips:['192.0.2.100'],rules}},null,2),{mode:0o600});
+function line(time,ip,uri,origin=false){const d=new Date(time);const stamp=`${String(d.getUTCDate()).padStart(2,'0')}/${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getUTCMonth()]}/${d.getUTCFullYear()}:${d.toISOString().slice(11,19)} +0000`;return `${ip} - - [${stamp}] "GET ${uri} HTTP/1.1" 200 1024 "-" "web-e2e"${origin?' application':''}\n`}
 let contents='';const now=Date.now();let seed=0x5eed;function random(){seed=(seed*1664525+1013904223)>>>0;return seed/0x100000000}
-let cursor=now-60*60*1000,burstCount=0;while(cursor<=now-2000){for(let j=0;j<8;j++)contents+=line(cursor+j*100,'192.0.2.10','/');burstCount++;cursor+=(30+Math.floor(random()*31))*1000}
+let cursor=now-60*60*1000,burstCount=0;while(cursor<=now-2000){for(let j=0;j<8;j++)contents+=line(cursor+j*100,'192.0.2.10','/',true);burstCount++;cursor+=(30+Math.floor(random()*31))*1000}
 writeFileSync(log1,contents);writeFileSync(log2,Array.from({length:8},(_,i)=>line(now-2000+i*100,'198.51.100.7','/login')).join(''));
 const fd=openSync(path.join(artifact,'processes.log'),'w');
 let daemon,web,stopping=false,restarting=false;

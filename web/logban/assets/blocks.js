@@ -1,6 +1,7 @@
 function initBlocks(items, manualAction, currentConfig) {
   const list = document.getElementById('block-list');
   const search = document.getElementById('block-search');
+  const ruleSelect = document.getElementById('block-rule-filter');
   const status = document.getElementById('block-status');
   const startedHeader = document.getElementById('block-started-header');
   const expiresHeader = document.getElementById('block-expires-header');
@@ -11,6 +12,7 @@ function initBlocks(items, manualAction, currentConfig) {
   const formError = document.getElementById('block-form-error');
   const ipError = document.getElementById('block-ip-error');
   const pager = createTablePager(name => document.getElementById('block-' + name), render);
+  let ruleOptions = [];
   function parseAddress(text) {
     if (!text.includes(':')) {
       const octets = text.split('.');
@@ -116,7 +118,17 @@ function initBlocks(items, manualAction, currentConfig) {
     expiresHeader.textContent = 'Дата снятия (' + label + ')';
     list.replaceChildren();
     const now = Math.floor(Date.now()/1000);
-    const filtered = items.filter(item=>item.ip.toLowerCase().includes(search.value.trim().toLowerCase()));
+    const query = search.value.trim().toLowerCase();
+    const selectedRule = ruleSelect.value;
+    const filtered = items.filter(item =>
+      (!selectedRule || item.rule === selectedRule) &&
+      (!query || item.ip.toLowerCase().includes(query)));
+    const names = [...new Set(items.map(item => item.rule).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru'));
+    if (names.join('\u0000') !== ruleOptions.join('\u0000')) {
+      ruleOptions = names;
+      ruleSelect.replaceChildren(new Option('Все правила', ''), ...names.map(name => new Option(name, name)));
+      ruleSelect.value = selectedRule;
+    }
     for(const item of pager.rows(filtered)) {
       const row = list.insertRow();
       const actionNames = {dry_run:'Наблюдение', nftables:'Блокировка nftables', iptables:'Блокировка iptables', soft_block:'Проверка CAPTCHA', custom:'Своё действие', manual:'Ручная блокировка', external:'Внешний firewall', observe:'Наблюдение', block:'Блокировка (исторический тип не определён)'};
@@ -138,10 +150,11 @@ function initBlocks(items, manualAction, currentConfig) {
         controls.append(remove);
       }
     }
-    if(!list.rows.length) { const cell=list.insertRow().insertCell();cell.colSpan=7;cell.textContent='Записей о блокировках и наблюдениях нет.'; }
+    if(!list.rows.length) { const cell=list.insertRow().insertCell();cell.colSpan=7;cell.textContent=query || selectedRule ? 'По заданным фильтрам записей нет.' : 'Записей о блокировках и наблюдениях нет.'; }
   }
   status.textContent = 'Журнал срабатываний хранится после истечения срока. Нажмите ×, чтобы снять активную реальную блокировку.';
   search.addEventListener('input', () => { pager.showRow(0); render(); });
+  ruleSelect.addEventListener('change', () => { pager.showRow(0); render(); });
   document.addEventListener('logban-timezone', render);
   render();
   return render;

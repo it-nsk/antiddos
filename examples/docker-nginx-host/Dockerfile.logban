@@ -1,7 +1,8 @@
 FROM alpine:3.23 AS release
-ARG LOGBAN_VERSION=v0.8.15
+ARG LOGBAN_VERSION
 WORKDIR /release
 RUN set -eu; \
+    : "${LOGBAN_VERSION:?pass --build-arg LOGBAN_VERSION with a LogBan release tag}"; \
     asset=logban-linux-amd64.tar.gz; \
     base_url="https://github.com/it-nsk/logban/releases/download/${LOGBAN_VERSION}"; \
     wget -q "${base_url}/${asset}"; \

@@ -24,6 +24,8 @@ readonly old_web_state=/var/lib/antiddos-web
 readonly new_web_state=/var/lib/logban-web
 readonly old_challenge_cfg=/etc/antiddos-challenge
 readonly new_challenge_cfg=/etc/logban-challenge
+readonly old_challenge_state=/var/lib/antiddos-challenge
+readonly new_challenge_state=/var/lib/logban-challenge
 readonly old_dropin=/etc/systemd/system/antiddos.service.d
 readonly new_dropin=/etc/systemd/system/logban.service.d
 readonly stamp=$(date +%Y%m%d%H%M%S)
@@ -40,6 +42,87 @@ ensure_user() {
     local user=$1 group=$2 home=$3
     getent passwd "$user" >/dev/null 2>&1 ||
         useradd --system --gid "$group" --home-dir "$home" --shell /usr/sbin/nologin "$user"
+}
+
+add_legacy_groups() {
+    local group
+    local legacy_groups
+    legacy_groups=$(id -Gn antiddos 2>/dev/null || true)
+    for group in $legacy_groups; do
+        [[ "$group" == "logban" ]] && continue
+        ensure_group "$group"
+        usermod -a -G "$group" logban
+    done
+}
+
+# ACLs name users, so supplementary groups from the old account are not enough
+# when a custom log tree grants access specifically to antiddos.  Migrate only
+# ACL entries on paths declared by the existing configuration; never recurse
+# through an operator-managed tree.
+migrate_log_acls() {
+    [[ -f "$new_cfg/config.json" ]] || return 0
+    local old_uid
+    old_uid=$(id -u antiddos 2>/dev/null || true)
+    [[ -n "$old_uid" ]] || return 0
+    command -v getfacl >/dev/null 2>&1 || fail "getfacl is required to migrate legacy log ACLs"
+    command -v setfacl >/dev/null 2>&1 || fail "setfacl is required to migrate legacy log ACLs"
+    command -v python3 >/dev/null 2>&1 || fail "python3 is required to migrate legacy log ACLs"
+    local logban_uid
+    logban_uid=$(id -u logban 2>/dev/null || true)
+    [[ -n "$logban_uid" ]] || fail "could not determine the LogBan service account UID"
+    local path parent acl perms dperms raw has_access has_default paths
+    paths=$(python3 - "$new_cfg/config.json" "$old_env" <<'PY'
+import json, os, shlex, sys
+with open(sys.argv[1], encoding="utf-8") as source:
+    cfg = json.load(source)
+paths = []
+value = cfg.get("log_file")
+if isinstance(value, str): paths.append(value)
+for source in (cfg.get("log_sources") or {}).values():
+    if isinstance(source, str): paths.append(source)
+    elif isinstance(source, dict):
+        if isinstance(source.get("path"), str): paths.append(source["path"])
+        paths.extend(x for x in source.get("paths", []) if isinstance(x, str))
+if os.path.isfile(sys.argv[2]):
+    for line in open(sys.argv[2], encoding="utf-8"):
+        if line.lstrip().startswith(("ANTIDDOS_LOG_FILE=", "LOGBAN_LOG_FILE=")):
+            value = line.split("=", 1)[1].strip()
+            fields = shlex.split(value)
+            if fields: paths.append(fields[0])
+for path in paths:
+    if os.path.isabs(path): print(path)
+PY
+) || fail "could not read log paths from the legacy configuration"
+    while IFS= read -r path; do
+        [[ "$path" == /* && -e "$path" ]] || continue
+        parent="$path"
+        while [[ "$parent" == /* && -e "$parent" ]]; do
+            acl=$(getfacl -p -n -- "$parent" 2>/dev/null) ||
+                fail "could not read ACL on ${parent}"
+            has_access=$(printf '%s\n' "$acl" | sed -n "s/^user:${logban_uid}:\([^#]*\).*/\1/p" | head -n 1)
+            if [[ -z "$has_access" ]]; then
+                raw=$(printf '%s\n' "$acl" | sed -n "s/^user:${old_uid}:\(.*\)$/\1/p" | head -n 1)
+                perms=${raw%%#*}
+                perms=${perms//[[:space:]]/}
+                if [[ -n "$perms" ]]; then
+                    setfacl -n -m "u:logban:${perms}" -- "$parent" ||
+                        fail "could not migrate ACL on ${parent}"
+                fi
+            fi
+            has_default=$(printf '%s\n' "$acl" | sed -n "s/^default:user:${logban_uid}:\([^#]*\).*/\1/p" | head -n 1)
+            if [[ -z "$has_default" && -d "$parent" ]]; then
+                raw=$(printf '%s\n' "$acl" | sed -n "s/^default:user:${old_uid}:\(.*\)$/\1/p" | head -n 1)
+                dperms=${raw%%#*}
+                dperms=${dperms//[[:space:]]/}
+                if [[ -n "$dperms" ]]; then
+                    setfacl -n -m "d:u:logban:${dperms}" -- "$parent" ||
+                        fail "could not migrate default ACL on ${parent}"
+                fi
+            fi
+            [[ "$parent" == / ]] && break
+            parent=$(dirname -- "$parent")
+        done
+    done <<< "$paths"
 }
 
 copy_if_absent() {
@@ -73,6 +156,7 @@ for pair in \
     "$old_bin:$new_bin" "$old_cfg:$new_cfg" "$old_state:$new_state" \
     "$old_env:$new_env" "$old_web_env:$new_web_env" \
     "$old_web_state:$new_web_state" "$old_challenge_cfg:$new_challenge_cfg" \
+    "$old_challenge_state:$new_challenge_state" \
     "$old_dropin:$new_dropin"; do
     old_path=${pair%%:*}; new_path=${pair#*:}
     [[ -e "$old_path" || -L "$old_path" ]] || continue
@@ -84,6 +168,7 @@ done
 legacy_install=0
 for legacy_path in "$old_bin" "$old_cfg" "$old_state" "$old_env" "$old_web_env" \
     "$old_web_state" "$old_challenge_cfg" "$old_dropin" \
+    "$old_challenge_state" \
     /etc/systemd/system/antiddos.service /etc/systemd/system/antiddos-web.service \
     /etc/systemd/system/antiddos-challenge.service /etc/systemd/system/antiddos-legacy.service; do
     if [[ -e "$legacy_path" || -L "$legacy_path" ]]; then
@@ -98,9 +183,27 @@ if (( ! legacy_install )); then
     exit 0
 fi
 
+# Check ACL migration prerequisites before stopping any service. This keeps a
+# standalone invocation from taking down the daemon and then discovering that
+# it cannot preserve custom log permissions.
+if [[ -f "$old_cfg/config.json" ]] && id -u antiddos >/dev/null 2>&1; then
+    command -v python3 >/dev/null 2>&1 || fail "python3 is required to migrate legacy log ACLs"
+    command -v getfacl >/dev/null 2>&1 || fail "getfacl is required to migrate legacy log ACLs"
+    command -v setfacl >/dev/null 2>&1 || fail "setfacl is required to migrate legacy log ACLs"
+fi
+
 if command -v systemctl >/dev/null 2>&1; then
     systemctl stop logban-web.service logban-challenge.service logban.service \
-        antiddos-web.service antiddos-challenge.service antiddos.service 2>/dev/null || true
+        antiddos-web.service antiddos-challenge.service antiddos-legacy.service antiddos.service 2>/dev/null || true
+    # A failed stop is harmless when all units are absent, but never proceed
+    # while any old or new writer is still active: copying its SQLite database
+    # can leave a live writer behind and corrupt the migration snapshot.
+    for old_unit in logban-web.service logban-challenge.service logban.service \
+        antiddos-web.service antiddos-challenge.service antiddos-legacy.service antiddos.service; do
+        if systemctl is-active --quiet "$old_unit" 2>/dev/null; then
+            fail "could not stop active unit ${old_unit}; stopping migration"
+        fi
+    done
     for old_unit in antiddos-web.service antiddos-challenge.service \
         antiddos-legacy.service antiddos.service; do
         old_unit_file="/etc/systemd/system/${old_unit}"
@@ -120,6 +223,7 @@ ensure_group logban-challenge-read
 ensure_user logban logban /var/lib/logban
 ensure_user logban-web logban-web /var/lib/logban-web
 ensure_user logban-challenge logban-check /var/lib/logban-challenge
+add_legacy_groups
 
 if [[ -x "$old_bin" && ! -e "$new_bin" ]]; then
     install -o root -g root -m 0755 "$old_bin" "$new_bin"
@@ -135,7 +239,13 @@ copy_if_absent "$old_env" "$new_env" 0640
 copy_if_absent "$old_web_env" "$new_web_env" 0640
 copy_if_absent "$old_web_state" "$new_web_state" 0700
 copy_if_absent "$old_challenge_cfg" "$new_challenge_cfg" 0700
+copy_if_absent "$old_challenge_state" "$new_challenge_state" 0700
 copy_if_absent "$old_dropin" "$new_dropin" 0755
+
+# Environment files are read by the corresponding unprivileged services.
+# `install` creates them as root-owned, so restore the service group explicitly.
+[[ -f "$new_env" ]] && chown root:logban "$new_env"
+[[ -f "$new_web_env" ]] && chown root:logban-web "$new_web_env"
 
 for env_file in "$new_env" "$new_web_env"; do
     [[ -f "$env_file" ]] || continue
@@ -169,6 +279,7 @@ fi
 [[ -e "$new_state" ]] && chown -R logban:logban "$new_state"
 [[ -e "$new_web_state" ]] && chown -R logban-web:logban-web "$new_web_state"
 [[ -e "$new_challenge_cfg" ]] && chown -R root:root "$new_challenge_cfg"
+[[ -e "$new_challenge_state" ]] && chown -R logban-challenge:logban-check "$new_challenge_state"
 
 for snippet in /etc/nginx/snippets/antiddos-*; do
     [[ -e "$snippet" ]] || continue
@@ -193,7 +304,10 @@ link_legacy_path "$old_env" "$new_env"
 link_legacy_path "$old_web_env" "$new_web_env"
 link_legacy_path "$old_web_state" "$new_web_state"
 link_legacy_path "$old_challenge_cfg" "$new_challenge_cfg"
+link_legacy_path "$old_challenge_state" "$new_challenge_state"
 link_legacy_path "$old_dropin" "$new_dropin"
+
+migrate_log_acls
 
 for unit_suffix in '' '-web' '-challenge' '-legacy'; do
     old_service="/etc/systemd/system/antiddos${unit_suffix}.service"

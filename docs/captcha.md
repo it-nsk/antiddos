@@ -9,8 +9,8 @@ health-check.
 
 ## Что потребуется
 
-- Установленный AntiDDoS с веб-панелью и checker-компонентом CAPTCHA.
-- HTTPS-сайт с Nginx и access log, доступный на чтение службе `antiddos`.
+- Установленный LogBan с веб-панелью и checker-компонентом CAPTCHA.
+- HTTPS-сайт с Nginx и access log, доступный на чтение службе `logban`.
 - Обычная конфигурация `proxy_pass` или PHP `fastcgi_pass` для защищаемого
   приложения. При `auth_request`, `satisfy`, `error_page 403`, вложенных или
   неоднозначных locations остановитесь и разберите конфигурацию Nginx вручную.
@@ -21,15 +21,15 @@ health-check.
 
 - **Срок блокировки (`block_duration`)** — как долго IP остаётся в soft-block
   после срабатывания правила. По умолчанию `5m`; допустимо от `1m` до `60m`,
-  целое число минут. В v0.8.23 для CAPTCHA его меняют вручную в
-  `/etc/antiddos/config.json` (верхнеуровневое поле `block_duration`) и
+  целое число минут. В текущей версии для CAPTCHA его меняют вручную в
+  `/etc/logban/config.json` (верхнеуровневое поле `block_duration`) и
   применяют перезапуском daemon.
 - **Срок допуска (`soft_block.cookie_ttl`)** — как долго браузер после
   успешной CAPTCHA может проходить без повторной проверки. Допустимо от `1m`
   до `24h`; Quick Start задаёт `30m`. Его можно изменить в Web-панели в поле
   **TTL прохождения CAPTCHA** при добавлении или редактировании CAPTCHA-правила;
   значение общее для подключённых CAPTCHA-сайтов. Через CLI поменяйте
-  `soft_block.cookie_ttl` в `/etc/antiddos/config.json`.
+  `soft_block.cookie_ttl` в `/etc/logban/config.json`.
 
 Если срок допуска закончится раньше срока блокировки, браузер снова увидит
 CAPTCHA. Если блокировка закончится раньше допуска, IP больше не ограничивается.
@@ -37,6 +37,12 @@ CAPTCHA. Если блокировка закончится раньше доп�
 cookie и со сроками firewall-правил.
 
 ## Настроить через Web-панель
+
+Для этого сценария источник должен уже использовать **Nginx custom access**
+с маркером `$logban_response_origin` в `log_format`. Для перенесённой установки
+также поддерживается `$antiddos_response_origin`. Обычный `nginx_combined`
+мастер не преобразует: для первого подключения такого сайта выполните
+[ручную настройку ниже](#настроить-через-cli-и-вручную).
 
 1. Откройте **Настройки → Правила → Добавить правило** или откройте нужное
    правило для редактирования.
@@ -54,28 +60,33 @@ cookie и со сроками firewall-правил.
    фрагменты подключаются в `http`, фрагмент сайта — в его HTTPS `server`, а
    proxy- или FastCGI-фрагмент — только в нужный application `location`.
    Сохраните существующий access log и убедитесь, что в формате журнала есть
-   `$antiddos_response_origin`.
+   `$logban_response_origin`.
 6. Проверьте конфигурацию командой `sudo nginx -t`. Добавьте фактического
-   пользователя worker Nginx в группу `antiddos-check`, если панель этого
+   пользователя worker Nginx в группу `logban-check`, если панель этого
    требует; после смены группы нужен перезапуск Nginx.
 7. Вернитесь в панель, обновите её, сохраните правило с действием CAPTCHA и
    проверьте статус применения настроек. При выключенном автоматическом
    применении выполните указанную панелью команду перезапуска daemon.
 
-При выборе поддоменов мастер добавляет основной домен и шаблон поддоменов.
-После изменения списка хостов сгенерируйте новые snippets и замените старые
-includes; `http-shared.conf` должен подключаться только один раз.
+При первой подготовке можно выбрать основной домен и шаблон поддоменов.
+Для уже подготовленного сайта панель позволяет использовать существующую
+настройку и добавить поддомены отдельной кнопкой. Для смены основного домена
+отредактируйте `soft_block.sites` вручную в `/etc/logban/config.json`.
+После изменения списка хостов сгенерируйте новые snippets, замените старые
+includes, проверьте `nginx -t` и примените изменения Nginx и LogBan по
+[ручной инструкции](#настроить-через-cli-и-вручную).
+`http-shared.conf` должен подключаться только один раз.
 
 ## Настроить через CLI и вручную
 
-Этот вариант настраивает и конфигурацию AntiDDoS, и Nginx вручную. Сначала
+Этот вариант настраивает и конфигурацию LogBan, и Nginx вручную. Сначала
 установите компоненты, не разрешая установщику менять активный Nginx:
 
 ```sh
-sudo bash /tmp/antiddos-install.sh --web --soft-block --skip-nginx-setup
+sudo bash /tmp/logban-install.sh --web --soft-block --skip-nginx-setup
 ```
 
-Откройте `/etc/antiddos/config.json` и добавьте необходимые параметры в
+Откройте `/etc/logban/config.json` и добавьте необходимые параметры в
 существующий JSON, сохранив остальные настройки. Для изменения срока блокировки
 укажите `block_duration` от `1m` до `60m` целым числом минут; для срока допуска
 укажите `soft_block.cookie_ttl` от `1m` до `24h`. Пример минимальной структуры
@@ -87,7 +98,7 @@ sudo bash /tmp/antiddos-install.sh --web --soft-block --skip-nginx-setup
     "web": {
       "path": "/var/log/nginx/example-access.log",
       "format": "nginx_custom",
-      "log_format": "$remote_addr [$time_local] \"$request\" $status $body_bytes_sent $antiddos_response_origin"
+      "log_format": "$remote_addr [$time_local] \"$request\" $status $body_bytes_sent $logban_response_origin"
     }
   },
   "block_mode": "hybrid",
@@ -120,29 +131,29 @@ sudo bash /tmp/antiddos-install.sh --web --soft-block --skip-nginx-setup
 Сохраните правило сначала с `action: "dry_run"`, проверьте его срабатывания,
 а затем замените действие на `soft_block`. В режиме `hybrid` действие задаётся
 у каждого правила отдельно. Укажите реальные hostname и путь журнала. Формат
-журнала должен содержать `$antiddos_response_origin`, чтобы отличать запросы
+журнала должен содержать `$logban_response_origin`, чтобы отличать запросы
 приложения, checker и служебные запросы. `soft_block.sites.*.log_sources`
 должен ссылаться на ID существующего источника.
 
 Сгенерируйте preview для ID сайта из `soft_block.sites`:
 
 ```sh
-sudo /usr/local/bin/antiddos nginx-snippet \
-  --config /etc/antiddos/config.json \
+sudo /usr/local/bin/logban nginx-snippet \
+  --config /etc/logban/config.json \
   --site main \
-  --output /etc/nginx/snippets/antiddos-main
+  --output /etc/nginx/snippets/logban-main
 ```
 
 Без `--write` команда выводит содержимое и инструкции в терминал. Чтобы создать
 preview-файлы и README в каталоге, добавьте `--write`:
 
 ```sh
-sudo /usr/local/bin/antiddos nginx-snippet \
-  --config /etc/antiddos/config.json \
+sudo /usr/local/bin/logban nginx-snippet \
+  --config /etc/logban/config.json \
   --site main \
-  --output /etc/nginx/snippets/antiddos-main \
+  --output /etc/nginx/snippets/logban-main \
   --write
-sudo less /etc/nginx/snippets/antiddos-main/README.txt
+sudo less /etc/nginx/snippets/logban-main/README.txt
 ```
 
 Генератор только создаёт preview. Он не меняет активные файлы Nginx и не
@@ -157,7 +168,7 @@ application `location`. Включайте только реально испо�
 checker (пример для `www-data`):
 
 ```sh
-sudo usermod -aG antiddos-check www-data
+sudo usermod -aG logban-check www-data
 ```
 
 Проверьте конфигурацию Nginx до её применения. Если `nginx -t` сообщает об
@@ -166,7 +177,7 @@ sudo usermod -aG antiddos-check www-data
 примените конфигурацию. Например, если отдельно сохранена копия файла сайта:
 
 ```sh
-sudo cp -a /etc/nginx/sites-enabled/example.conf.antiddos-backup \
+sudo cp -a /etc/nginx/sites-enabled/example.conf.logban-backup \
   /etc/nginx/sites-enabled/example.conf
 sudo nginx -t
 sudo systemctl reload nginx
@@ -174,15 +185,15 @@ sudo systemctl reload nginx
 
 Пути и имена backup-файлов замените на фактически сохранённые. После успешной
 проверки, если изменений не требуется откатывать, примените конфигурацию
-AntiDDoS перезапуском daemon, перезапустите checker и Nginx, затем выполните
+LogBan перезапуском daemon, перезапустите checker и Nginx, затем выполните
 диагностику сайта:
 
 ```sh
 sudo nginx -t
-sudo systemctl restart antiddos
-sudo systemctl restart antiddos-challenge nginx
-sudo /usr/local/bin/antiddos soft-block doctor \
-  --config /etc/antiddos/config.json --site main
+sudo systemctl restart logban
+sudo systemctl restart logban-challenge nginx
+sudo /usr/local/bin/logban soft-block doctor \
+  --config /etc/logban/config.json --site main
 ```
 
 Перезапуск Nginx нужен, чтобы worker получил новую группу. Если группу не
@@ -195,7 +206,7 @@ sudo /usr/local/bin/antiddos soft-block doctor \
 Проверьте тестовое правило отдельным клиентом и посмотрите журнал служб:
 
 ```sh
-sudo journalctl -u antiddos -u antiddos-challenge --since '-10 min' --no-pager
+sudo journalctl -u logban -u logban-challenge --since '-10 min' --no-pager
 ```
 
 Ожидаемый сценарий: правило достигает порога, браузер получает ALTCHA,
@@ -210,17 +221,17 @@ sudo journalctl -u antiddos -u antiddos-challenge --since '-10 min' --no-pager
 перезапустите только daemon:
 
 ```sh
-sudo systemctl restart antiddos
+sudo systemctl restart logban
 ```
 
 ### Полностью убрать настройку CAPTCHA
 
 1. Отключите CAPTCHA-правило в панели или переведите его в **Наблюдение** и
    сохраните. При CLI настройке установите `action: "dry_run"` (или
-   `enabled: false`) и перезапустите `antiddos`.
+   `enabled: false`) и перезапустите `logban`.
 2. Удалите добавленные для этого сайта `include` из Nginx либо восстановите
    резервные копии всех изменённых файлов. Если удаляете include вручную,
-   удалите только строки и фрагменты AntiDDoS, сохранив остальные настройки
+   удалите только строки и фрагменты LogBan, сохранив остальные настройки
    сайта.
 3. Проверьте конфигурацию. При ошибке верните последнюю рабочую копию и
    повторяйте проверку; не применяйте Nginx, пока `nginx -t` не завершится
@@ -239,9 +250,9 @@ sudo systemctl reload nginx
    конфигурация загрузилась без ошибок:
 
 ```sh
-sudo cp -a /etc/antiddos/config.json /etc/antiddos/config.json.before-captcha-removal
-sudoedit /etc/antiddos/config.json
-sudo systemctl restart antiddos
+sudo cp -a /etc/logban/config.json /etc/logban/config.json.before-captcha-removal
+sudoedit /etc/logban/config.json
+sudo systemctl restart logban
 ```
 
 5. Удалите каталог с preview-файлами только после того, как убедились, что
@@ -250,8 +261,8 @@ sudo systemctl restart antiddos
 
 ```sh
 # Укажите фактический каталог, показанный командой nginx-snippet
-sudo rm -r /etc/nginx/snippets/antiddos-main
-# Выполните из checkout релиза v0.8.23 после отключения всех сайтов
+sudo rm -r /etc/nginx/snippets/logban-main
+# Выполните из checkout текущей ветки `dev` после отключения всех сайтов
 sudo bash scripts/install.sh --disable-soft-block --confirm-nginx-detached
 ```
 
@@ -263,13 +274,13 @@ sudo nginx -t
 sudo systemctl reload nginx
 ```
 
-Останавливайте `antiddos-challenge` только после того, как все использующие
+Останавливайте `logban-challenge` только после того, как все использующие
 его сайты отключены от checker. Не публикуйте полный вывод `nginx -T`: он может
 содержать внутренние настройки и секреты.
 
 ## Дополнительно
 
 - [Источники и правила](rules.md)
-- [Quick Start](quick-start.md)
+- [Quick Start](../README.md#быстрый-старт)
 - [Docker](docker.md)
-- [Пример конфигурации CAPTCHA](../../deploy/config.captcha.example.json)
+- [Пример конфигурации CAPTCHA](../deploy/config.captcha.example.json)

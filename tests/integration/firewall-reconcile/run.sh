@@ -81,8 +81,8 @@ wait_for() {
     for ((i=0; i<tries; i++)); do "$@" && return 0; sleep 0.1; done
     return 1
 }
-nft_has() { nft list set inet logban blocked_ipv4 | grep -q "$1"; }
-ipset_has() { ipset test logban_blocked_ipv4 "$1"; }
+nft_has() { nft list set inet antiddos blocked_ipv4 | grep -q "$1"; }
+ipset_has() { ipset test antiddos_blocked_ipv4 "$1"; }
 query_count() {
     python3 - "$case_dir/state.sqlite" "$1" <<'PY'
 import sqlite3, sys
@@ -117,13 +117,13 @@ EOF
         nft add table inet firewall_reconcile_foreign
         nft add set inet firewall_reconcile_foreign keep '{ type ipv4_addr; }'
         nft add element inet firewall_reconcile_foreign keep '{ 203.0.113.200 }'
-        nft add element inet logban blocked_ipv4 "{ $external timeout 5s }"
-		nft -j list set inet logban blocked_ipv4 >"$case_dir/nft-before-reconcile.json"
+        nft add element inet antiddos blocked_ipv4 "{ $external timeout 5s }"
+		nft -j list set inet antiddos blocked_ipv4 >"$case_dir/nft-before-reconcile.json"
     else
         wait_for 100 ipset_has "$client" || fail 'ipset detection did not create a managed block'
         ipset create firewall_reconcile_foreign hash:ip family inet timeout 60
         ipset add firewall_reconcile_foreign 203.0.113.200 timeout 60
-        ipset add logban_blocked_ipv4 "$external" timeout 5
+        ipset add antiddos_blocked_ipv4 "$external" timeout 5
     fi
 
     "$binary" blocks reconcile
@@ -131,10 +131,10 @@ EOF
 
     # Explicit sync restores a detected SQLite-only lease to the firewall.
     if [[ "$backend" == nftables ]]; then
-        nft delete element inet logban blocked_ipv4 "{ $client }"
+        nft delete element inet antiddos blocked_ipv4 "{ $client }"
         ! nft_has "$client" || fail 'nftables did not remove the managed element'
     else
-        ipset del logban_blocked_ipv4 "$client"
+        ipset del antiddos_blocked_ipv4 "$client"
         ! ipset_has "$client" || fail 'ipset did not remove the managed element'
     fi
     "$binary" blocks reconcile
@@ -156,7 +156,7 @@ EOF
 
     # Timeout expiration also removes the SQLite row after the next reconcile.
     sleep 6
-	if [[ "$backend" == nftables ]]; then nft -j list set inet logban blocked_ipv4 >"$case_dir/nft-after-expiry.json"; fi
+	if [[ "$backend" == nftables ]]; then nft -j list set inet antiddos blocked_ipv4 >"$case_dir/nft-after-expiry.json"; fi
     "$binary" blocks reconcile
     [[ "$(query_count "$external")" == 0 ]] || fail "$backend retained expired firewall address"
     if [[ "$backend" == nftables ]]; then

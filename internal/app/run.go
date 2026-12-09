@@ -34,7 +34,7 @@ const lineBufferSize = 256
 
 var ErrConfigRestart = errors.New("applying saved configuration")
 
-// RunOptions contains command-line choices parsed by cmd/antiddos.
+// RunOptions contains command-line choices parsed by cmd/logban.
 type RunOptions struct {
 	Config, LogFile                          string
 	ControlSocketPath, WebSocketPath         string

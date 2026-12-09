@@ -181,3 +181,28 @@ func TestVerificationMetricsIncludeEarlyFormRejection(t *testing.T) {
 		t.Fatalf("metrics=%+v err=%v", rows, err)
 	}
 }
+
+func TestPassCookieNameMigration(t *testing.T) {
+	for _, tc := range []struct {
+		name, header, token string
+		unique              bool
+	}{
+		{"missing", "", "", false},
+		{"legacy", LegacyPassCookieName + "=old", "old", true},
+		{"current", PassCookieName + "=new", "new", true},
+		{"both names", LegacyPassCookieName + "=old; " + PassCookieName + "=new", "new", true},
+		{"both names reversed", PassCookieName + "=new; " + LegacyPassCookieName + "=old", "new", true},
+		{"duplicate current", PassCookieName + "=one; " + PassCookieName + "=two", "two", false},
+		{"duplicate legacy", LegacyPassCookieName + "=one; " + LegacyPassCookieName + "=two", "two", false},
+		{"ambiguous current cannot fall back", PassCookieName + "=one; " + PassCookieName + "=two; " + LegacyPassCookieName + "=old", "two", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/__logban_check", nil)
+			r.Header.Set("Cookie", tc.header)
+			token, unique := singlePassCookie(r)
+			if token != tc.token || unique != tc.unique {
+				t.Fatalf("cookie token=%q unique=%v; want token=%q unique=%v", token, unique, tc.token, tc.unique)
+			}
+		})
+	}
+}

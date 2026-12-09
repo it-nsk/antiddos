@@ -2,8 +2,8 @@
 
 ## Результат и условия
 
-На сервере, установленном по [Quick Start](quick-start.md) с `--web`, backend
-`nftables` и необходимые systemd capabilities готовит установщик v0.8.23.
+На сервере, установленном по [Quick Start](../README.md#быстрый-старт) с `--web`, backend
+`nftables` и необходимые systemd capabilities готовит установщик LogBan.
 Дополнительная ручная настройка прав службы не требуется. Флаг
 `--skip-nginx-setup` пропускает подключение CAPTCHA к Nginx и не отключает
 firewall.
@@ -32,10 +32,10 @@ Firewall действует на уровне сервера: IP, найденн
    UI покажет запрос подтверждения.
 5. Следуйте статусу панели. Установленная Quick Start служба поддерживает
    автоматическое применение; если UI явно показывает команду
-   `sudo systemctl restart antiddos`, выполните её на сервере.
+   `sudo systemctl restart logban`, выполните её на сервере.
 6. После срабатывания правила проверьте **Инциденты** и **Блокировки**.
 
-В v0.8.23 выбор действия `nftables` у правила сохраняется и при глобальном
+В текущей версии выбор действия `nftables` у правила сохраняется и при глобальном
 `block_mode: "dry_run"`. Поэтому можно включить блокирование только у
 проверенного правила, оставив остальные в наблюдении. Не меняйте глобальный
 режим на `nftables`, если не хотите применить firewall-действие ко всем
@@ -43,15 +43,15 @@ Firewall действует на уровне сервера: IP, найденн
 
 ## Включение через терминал
 
-При ручной настройке откройте `/etc/antiddos/config.json`, проверьте реальные
+При ручной настройке откройте `/etc/logban/config.json`, проверьте реальные
 IP в журналах, whitelist и список портов. Назначьте `"action": "nftables"`
 нужному правилу, убедитесь, что оно включено и использует
 `"group_by": "ip"`, затем перезапустите daemon:
 
 ```sh
-sudoedit /etc/antiddos/config.json
-sudo systemctl restart antiddos
-sudo systemctl status antiddos --no-pager
+sudoedit /etc/logban/config.json
+sudo systemctl restart logban
+sudo systemctl status logban --no-pager
 ```
 
 Верхнеуровневый `block_duration` принимает целые минуты от `1m` до `60m`;
@@ -64,20 +64,20 @@ Backend `iptables` использует iptables+ipset и требует соо�
 Посмотрите состояние правил и службы:
 
 ```sh
-sudo -u antiddos /usr/local/bin/antiddos monitor --once --limit 50
-sudo journalctl -u antiddos.service -n 100 --no-pager
+sudo -u logban /usr/local/bin/logban monitor --once --limit 50
+sudo journalctl -u logban.service -n 100 --no-pager
 ```
 
 Снять отдельную активную блокировку можно через control socket daemon:
 
 ```sh
-sudo -u antiddos /usr/local/bin/antiddos unblock 203.0.113.10
+sudo -u logban /usr/local/bin/logban unblock 203.0.113.10
 ```
 
 Чтобы прекратить новые блокировки правила, верните его действие в UI на
 **Наблюдение** (`dry_run`) и сохраните; если панель просит restart, выполните
 его. При ручном конфигурировании задайте `action: "dry_run"` и перезапустите
-daemon. AntiDDoS управляет только своей nftables table или именованными ipsets,
+daemon. LogBan управляет только своей nftables table или именованными ipsets,
 не очищая чужие правила.
 
 См. также [настройку источников и правил](rules.md) и

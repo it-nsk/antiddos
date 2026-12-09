@@ -112,7 +112,7 @@ hard_probe(){
 }
 nft_contains(){
     local source=$1
-    nft list set inet logban blocked_ipv4 2>/dev/null | grep -Eq "(^|[[:space:],{])${source}([[:space:],}]|$)"
+    nft list set inet antiddos blocked_ipv4 2>/dev/null | grep -Eq "(^|[[:space:],{])${source}([[:space:],}]|$)"
 }
 rapid_expect(){
     local index=$1 expected=$2 host=${hosts[$1]} source=${hard_ips[$1]} status= pid_list=()

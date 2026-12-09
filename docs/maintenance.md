@@ -1,0 +1,127 @@
+# Обслуживание и диагностика
+
+Команды с `release_tag` ниже предназначены для выпуска с архивом
+`logban-linux-amd64.tar.gz`. Тег `v0.8.24` — первый релиз LogBan.
+Скачивание установщика из тега само по себе не выбирает версию бинарника:
+для этого нужен `--version` с тем же тегом.
+
+## Переход со старой установки AntiDDoS
+
+Установщик LogBan автоматически переносит старые конфигурацию,
+SQLite-базы, учётные записи панели, метрики checker, ключи CAPTCHA и systemd drop-in-файлы в
+пути LogBan. Перед запуском сохраните конфигурацию:
+
+```sh
+sudo cp -a /etc/antiddos /etc/antiddos.before-logban
+```
+
+Затем скачайте установщик из тега выпуска LogBan и запустите обычное обновление
+с теми же опциями панели, что использовались при установке:
+
+```sh
+release_tag=v0.8.24
+curl -fsSL "https://raw.githubusercontent.com/it-nsk/logban/${release_tag}/scripts/install.sh" \
+  -o /tmp/logban-install.sh
+sudo bash /tmp/logban-install.sh --version "$release_tag" --web --skip-nginx-setup
+```
+
+Мигратор останавливает старые службы перед копированием SQLite-баз, сохраняет
+их unit-файлы в резервные копии, переносит данные и оставляет старые пути как
+временные символические ссылки.
+Старые каталоги CAPTCHA Nginx остаются на месте, а их сгенерированные socket
+пути обновляются с резервной копией файлов. После установки проверьте Nginx и
+перезапустите его, чтобы worker-процессы получили новую группу доступа к сокету:
+
+```sh
+sudo nginx -t
+sudo systemctl restart nginx
+sudo systemctl status logban logban-web --no-pager
+# если на сервере настроена CAPTCHA:
+sudo systemctl status logban-challenge --no-pager
+```
+
+Проверьте вход в панель, источники журналов и CAPTCHA. Не удаляйте созданные
+мигратором ссылки и резервные копии до завершения этой проверки; они нужны для
+отката. После проверки старые ссылки можно будет удалить отдельным шагом.
+
+## Состояние службы и конфигурации
+
+Если вы изменили `/etc/logban/config.json` вручную в терминале, примените
+изменения перезапуском daemon:
+
+```sh
+sudo systemctl restart logban
+sudo systemctl status logban --no-pager
+sudo journalctl -u logban.service -n 100 --no-pager
+```
+
+При изменении через UI ориентируйтесь на верхнее уведомление панели. В текущей версии
+она проверяет, нужен ли restart и доступно ли автоматическое применение:
+
+- **Настройки применены** — служба подтвердила изменение, дополнительная
+  команда не нужна.
+- Панель показывает `sudo systemctl restart logban` — выполните её на сервере.
+- Панель сообщает, что служба пока не подтвердила применение, — проверьте
+  `systemctl status` и `journalctl`, прежде чем считать изменение применённым.
+
+Не перезапускайте службу вручную только из-за факта сохранения настроек в UI.
+
+Для текущего снимка источников, правил, трафика и блокировок используйте:
+
+```sh
+sudo -u logban /usr/local/bin/logban monitor --once --limit 50
+```
+
+Если источник не читается, проверьте абсолютный путь, права пользователя
+`logban`, доступ к каталогу и ротацию файла. Для Docker-путей используйте
+[отдельную инструкцию](docker.md).
+
+## Обновление LogBan
+
+Сохраните конфигурацию и запускайте установщик с тегом релиза. Повторный запуск
+не должен заменять существующий `/etc/logban/config.json`:
+
+```sh
+release_tag=v0.8.24
+sudo cp -a /etc/logban/config.json /etc/logban/config.json.before-update
+curl -fsSL "https://raw.githubusercontent.com/it-nsk/logban/${release_tag}/scripts/install.sh" \
+  -o /tmp/logban-install.sh
+sudo bash /tmp/logban-install.sh --version "$release_tag" --web --skip-nginx-setup
+```
+
+`--skip-nginx-setup` оставляет активный Nginx без автоматических изменений.
+Обычный установщик сам перезапускает `logban` и проверяет его монитором;
+отдельный restart после этой команды не нужен. Если установка запускалась с
+`--no-start`, примените конфигурацию позже командой:
+
+```sh
+sudo systemctl restart logban
+```
+
+Подключение CAPTCHA описано в [руководстве настройки](captcha.md).
+
+## Управление пользователями панели
+
+Команды выполняются от имени системного пользователя веб-панели:
+
+```sh
+sudo -u logban-web /usr/local/bin/logban user list
+sudo -u logban-web /usr/local/bin/logban user add --role viewer operator
+sudo -u logban-web /usr/local/bin/logban user password operator
+sudo -u logban-web /usr/local/bin/logban user delete operator
+```
+
+Роль `viewer` предназначена для просмотра; изменения правил требуют admin.
+
+## Диагностический порядок
+
+1. `systemctl status` — служба запущена ли.
+2. `journalctl` — ошибка конфигурации, формата или доступа к журналу.
+3. `monitor --once` — видит ли daemon источники, события и lease.
+4. Проверьте права на log и соответствие `log_format`.
+5. После исправления JSON перезапустите `logban`; после изменения через UI
+   перезапускайте только если это требует статус UI. Затем повторите снимок.
+
+Не публикуйте полный вывод `nginx -T`: он может содержать чувствительные
+настройки. Для обращения за помощью передавайте только строки вокруг времени
+ошибки без секретов, cookie и приватных ключей.

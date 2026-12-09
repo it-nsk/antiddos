@@ -190,7 +190,7 @@ EOF
 
 package_for_command() {
     case "$1" in
-        setfacl) echo acl ;;
+        setfacl|getfacl) echo acl ;;
         nft) echo nftables ;;
         runuser|setpriv) echo util-linux ;;
         *) echo "$1" ;;
@@ -626,7 +626,7 @@ fi
 
 for command in sha256sum install mktemp getent groupadd useradd usermod \
     chown chmod systemctl journalctl sed head tail stat dirname mv rm awk \
-    sleep uname date; do
+    sleep uname date id; do
     command -v "$command" >/dev/null || fail "install the package providing '$command' and rerun the installer"
 done
 dependencies=(curl tar runuser setpriv)
@@ -638,6 +638,13 @@ if ((install_soft_block)); then
 fi
 if ((migrate_from_nftables)) || ((install_web && !legacy_systemd)); then
     dependencies+=(nft)
+fi
+# Legacy custom log trees can carry ACL entries for the old service account.
+# Ensure the migration helper can inspect and copy those entries before it
+# stops the old daemon. Only a real, non-symlink legacy config enables this.
+if [[ -d /etc/antiddos && ! -L /etc/antiddos && -f /etc/antiddos/config.json ]] &&
+    id -u antiddos >/dev/null 2>&1; then
+    dependencies+=(python3 getfacl setfacl)
 fi
 ensure_dependencies "${dependencies[@]}"
 
@@ -728,9 +735,9 @@ fi
 if ((install_web)); then
     [[ -f "${build_dir}/logban-web.service" ]] || fail "release has no web UI; install a release containing the web feature"
 fi
-if [[ -x "${build_dir}/migrate-legacy-install.sh" ]]; then
-    "${build_dir}/migrate-legacy-install.sh"
-fi
+[[ -x "${build_dir}/migrate-legacy-install.sh" ]] ||
+    fail "installation payload is missing executable migrate-legacy-install.sh"
+"${build_dir}/migrate-legacy-install.sh"
 if ((migrate_from_nftables)); then
     echo "      Stopping ${service_name} for offline nftables migration"
     systemctl stop "$service_name"

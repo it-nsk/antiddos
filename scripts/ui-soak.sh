@@ -6,6 +6,7 @@ set -Eeuo pipefail
 # the daemon to unblock the documentation IPs that it generated.
 
 duration_seconds=${1:-600}
+requests_per_second=${2:-2}
 config_file=/etc/logban/config.json
 binary=/usr/local/bin/logban
 
@@ -13,6 +14,7 @@ fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 [[ $EUID -eq 0 ]] || fail 'run through sudo'
 [[ $duration_seconds =~ ^[0-9]+$ ]] && ((duration_seconds > 0 )) || fail 'duration must be a positive number of seconds'
+[[ $requests_per_second =~ ^[0-9]+$ ]] && ((requests_per_second > 0 && requests_per_second <= 10000)) || fail 'requests per second must be between 1 and 10000'
 command -v jq >/dev/null || fail 'jq is required'
 [[ -r $config_file ]] || fail "cannot read $config_file"
 [[ -x $binary ]] || fail "binary not found: $binary"
@@ -41,7 +43,8 @@ netfilter_path=$(jq -r '.log_sources.netfilter.path // empty' "$config_file")
 [[ -z $ssh_path || -w $ssh_path ]] || fail "cannot append to ssh_auth: $ssh_path"
 [[ -z $netfilter_path || -w $netfilter_path ]] || fail "cannot append to netfilter: $netfilter_path"
 
-test_ips=()
+load_ip=198.18.251.250
+test_ips=($load_ip)
 cleanup() {
   local ip
   trap - EXIT INT TERM
@@ -54,40 +57,44 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+exec 3>>"$source_path"
 access_line() {
-  local ip=$1 path=$2 stamp
-  stamp=$(date '+%d/%b/%Y:%H:%M:%S %z')
-  printf '%s - - [%s] "GET %s HTTP/1.1" 200 512 "-" "antiddos-ui-soak/1.0"\n' "$ip" "$stamp" "$path" >>"$source_path"
+  local ip=$1 path=$2 stamp=$3
+  printf '%s - - [%s] "GET %s HTTP/1.1" 200 512 "-" "logban-ui-soak/1.0"\n' "$ip" "$stamp" "$path" >&3
 }
 security_lines() {
   local stamp=$1 tick=$2
   [[ -z $ssh_path ]] || {
-    printf '%s antiddos-ui-soak sshd[1]: Failed password for root from 198.18.252.10 port 42022 ssh2\n' "$stamp" >>"$ssh_path"
-    printf '%s antiddos-ui-soak sshd[1]: Failed password for invalid user admin from 198.18.252.11 port 42023 ssh2\n' "$stamp" >>"$ssh_path"
+    printf '%s logban-ui-soak sshd[1]: Failed password for root from 198.18.252.10 port 42022 ssh2\n' "$stamp" >>"$ssh_path"
+    printf '%s logban-ui-soak sshd[1]: Failed password for invalid user admin from 198.18.252.11 port 42023 ssh2\n' "$stamp" >>"$ssh_path"
   }
   [[ -z $netfilter_path ]] || for port in 22 80 443 8080; do
-    printf '%s antiddos-ui-soak kernel: [UFW BLOCK] IN=eth0 OUT= SRC=198.18.252.20 DST=192.0.2.10 PROTO=TCP SPT=42%02d DPT=%s\n' "$stamp" "$((tick % 90 + 10))" "$port" >>"$netfilter_path"
+    printf '%s logban-ui-soak kernel: [UFW BLOCK] IN=eth0 OUT= SRC=198.18.252.20 DST=192.0.2.10 PROTO=TCP SPT=42%02d DPT=%s\n' "$stamp" "$((tick % 90 + 10))" "$port" >>"$netfilter_path"
   done
 }
 
-printf 'UI soak: %ss; HTTP source=%s (%s); firewall threshold=%s.\n' "$duration_seconds" "$source_id" "$source_path" "$threshold"
-printf 'Reload the UI, select «Сейчас», and watch traffic, detections and blocks. Stop with Ctrl+C.\n'
+printf 'UI soak: %ss; target=%s HTTP log lines/s; source=%s (%s); firewall threshold=%s.\n' "$duration_seconds" "$requests_per_second" "$source_id" "$source_path" "$threshold"
+printf 'Load records are appended in one-second batches from reserved test IP %s. Reload the UI, select «Сейчас», and watch traffic, detections and blocks. Stop with Ctrl+C.\n' "$load_ip"
 
 end=$((SECONDS + duration_seconds))
 tick=0
 burst_every=30
 while ((SECONDS < end)); do
   tick=$((tick + 1))
+  now_access=$(date '+%d/%b/%Y:%H:%M:%S %z')
   # Normal traffic keeps the traffic charts moving even between attack bursts.
-  access_line "198.18.251.$((tick % 200 + 1))" '/__antiddos-ui-soak/normal'
-  access_line "198.18.251.$(((tick + 37) % 200 + 1))" '/__antiddos-ui-soak/normal'
+  access_line "198.18.251.$((tick % 200 + 1))" '/__logban-ui-soak/normal' "$now_access"
+  access_line "198.18.251.$(((tick + 37) % 200 + 1))" '/__logban-ui-soak/normal' "$now_access"
+  for ((request = 0; request < requests_per_second; request++)); do
+    access_line "$load_ip" '/__logban-ui-soak/load' "$now_access"
+  done
   security_lines "$(date '+%b %e %H:%M:%S')" "$tick"
   if ((tick % burst_every == 1)); then
     ip="198.18.250.$(((tick / burst_every) % 200 + 1))"
     test_ips+=("$ip")
     # One extra event covers rules whose comparison is strictly greater than
     # the configured threshold; all records share the same second.
-    for _ in $(seq 1 $((threshold + 1))); do access_line "$ip" '/__antiddos-ui-soak/burst'; done
+    for _ in $(seq 1 $((threshold + 1))); do access_line "$ip" '/__logban-ui-soak/burst' "$now_access"; done
     printf '%s burst ip=%s requests=%s\n' "$(date --iso-8601=seconds)" "$ip" "$((threshold + 1))"
   fi
   sleep 1

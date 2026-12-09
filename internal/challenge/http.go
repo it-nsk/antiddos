@@ -106,19 +106,32 @@ func (service *Service) serveCheck(w http.ResponseWriter, r *http.Request) {
 		checkResponse(w, http.StatusNoContent, "allow", result.Reason)
 		return
 	}
-	pass := ""
-	passCount := 0
-	for _, cookie := range r.Cookies() {
-		if cookie.Name == PassCookieName || cookie.Name == LegacyPassCookieName {
-			pass, passCount = cookie.Value, passCount+1
-		}
-	}
-	if passCount == 1 && service.ValidPassCookie(pass, host, service.clock()) {
+	pass, unique := singlePassCookie(r)
+	if unique && service.ValidPassCookie(pass, host, service.clock()) {
 		service.recordMetric(siteID, metricImmunity)
 		checkResponse(w, http.StatusNoContent, "allow", "pass_cookie")
 		return
 	}
 	checkResponse(w, http.StatusForbidden, "challenge", result.Reason)
+}
+
+// Prefer the current cookie when a browser still carries the legacy name.
+// Duplicates of the selected name remain invalid to avoid ambiguous input.
+func singlePassCookie(r *http.Request) (string, bool) {
+	var current, legacy string
+	var currentCount, legacyCount int
+	for _, cookie := range r.Cookies() {
+		switch cookie.Name {
+		case PassCookieName:
+			current, currentCount = cookie.Value, currentCount+1
+		case LegacyPassCookieName:
+			legacy, legacyCount = cookie.Value, legacyCount+1
+		}
+	}
+	if currentCount > 0 {
+		return current, currentCount == 1
+	}
+	return legacy, legacyCount == 1
 }
 
 func checkResponse(w http.ResponseWriter, status int, decision, reason string) {

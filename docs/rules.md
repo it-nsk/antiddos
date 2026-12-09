@@ -2,14 +2,14 @@
 
 ## Результат
 
-После этой процедуры AntiDDoS читает выбранный журнал, проверяет строки новым
+После этой процедуры LogBan читает выбранный журнал, проверяет строки новым
 правилом и показывает события в панели. Действие **Наблюдение** (`dry_run`)
 создаёт записи о срабатываниях, но не устанавливает firewall-блокировки.
 
 ## Перед началом
 
-- Установлен AntiDDoS v0.8.23 с веб-панелью; панель открыта через SSH-туннель.
-- Есть абсолютный путь к журналу и права пользователя `antiddos` на чтение
+- Установлен LogBan из текущей ветки `dev` с веб-панелью; панель открыта через SSH-туннель.
+- Есть абсолютный путь к журналу и права пользователя `logban` на чтение
   файла и проход по каталогам.
 - Для Nginx custom access log известна полная директива `log_format`.
 
@@ -78,7 +78,7 @@ sudo nginx -T 2>/dev/null | grep -nE '^[[:space:]]*(server_name|log_format|acces
    backend state
    `auto_apply` UI пытается применить настройки и сообщает **Настройки
    применены**, когда служба подтверждает результат. Если UI явно показывает
-   команду `sudo systemctl restart antiddos`, выполните её на сервере. Если UI
+   команду `sudo systemctl restart logban`, выполните её на сервере. Если UI
    сообщает, что служба пока не подтвердила применение, проверьте состояние и
    журнал службы, прежде чем считать настройку завершённой.
 6. Откройте **Обзор**, **Инциденты**, **Логи** и **Блокировки**. Отправьте к
@@ -86,8 +86,8 @@ sudo nginx -T 2>/dev/null | grep -nE '^[[:space:]]*(server_name|log_format|acces
    строки события. Для консольной проверки используйте:
 
 ```sh
-sudo -u antiddos /usr/local/bin/antiddos monitor --once --limit 20
-sudo journalctl -u antiddos.service -n 100 --no-pager
+sudo -u logban /usr/local/bin/logban monitor --once --limit 20
+sudo journalctl -u logban.service -n 100 --no-pager
 ```
 
 При добавлении источника UI создаёт выключенное (`enabled: false`) базовое
@@ -97,7 +97,7 @@ sudo journalctl -u antiddos.service -n 100 --no-pager
 
 ## Вариант B: CLI
 
-Откройте `/etc/antiddos/config.json` и укажите именованный источник и правило:
+Откройте `/etc/logban/config.json` и укажите именованный источник и правило:
 
 ```json
 {
@@ -145,16 +145,16 @@ sudo journalctl -u antiddos.service -n 100 --no-pager
 `block_duration`; если не задан `block_duration`, используется `5m`. Для iptables+ipset
 действует максимум 596 ч 31 мин 23 с; бессрочные блокировки доступны только в
 nftables.
-В v0.8.23 явный action правила выполняется и при `block_mode: "dry_run"`, так
+В текущей версии явный action правила выполняется и при `block_mode: "dry_run"`, так
 что замена на `nftables` или `iptables` действительно включает блокирование
 этого правила. Примените ручное изменение перезапуском ниже.
 
 Примените ручное изменение перезапуском daemon, выполнив команду:
 
 ```sh
-sudoedit /etc/antiddos/config.json
-sudo systemctl restart antiddos
-sudo systemctl status antiddos --no-pager
+sudoedit /etc/logban/config.json
+sudo systemctl restart logban
+sudo systemctl status logban --no-pager
 ```
 
 `path_regex` сопоставляется с URL path без query string; для query используйте

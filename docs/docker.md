@@ -1,6 +1,6 @@
-# AntiDDoS и Docker
+# LogBan и Docker
 
-В v0.8.23 поддерживаются два варианта размещения. В обоих случаях Nginx
+В текущей версии поддерживаются два варианта размещения. В обоих случаях Nginx
 пишет access/error log в каталог на хосте. Выберите один вариант для LogBan:
 
 1. **LogBan на хосте, Nginx в Docker.** Daemon работает как systemd-служба и
@@ -8,18 +8,20 @@
 2. **Nginx и LogBan в Docker Compose.** Профиль `container-logban` запускает
    LogBan в контейнере с `dry_run`; этот пример рассчитан на Linux amd64.
 
-Готовый стенд находится в [examples/docker-nginx-host](../../examples/docker-nginx-host).
+Готовый стенд находится в [examples/docker-nginx-host](../examples/docker-nginx-host).
 В нём Nginx слушает `127.0.0.1:18080`, а журналы хранятся на хосте в
 `/srv/logban/nginx-logs`.
 
-Перед выполнением команд получите исходники актуального релиза. Все команды
+Для контейнерного образа используйте опубликованный релиз LogBan с архивом
+`logban-linux-amd64.tar.gz`. Получите соответствующие исходники. Все команды
 ниже выполняются из корня этого checkout; на сервере должны быть Docker Engine
 и Docker Compose plugin:
 
 ```sh
-git clone --depth 1 --branch v0.8.23 \
-  https://github.com/it-nsk/antiddos.git antiddos-v0.8.23
-cd antiddos-v0.8.23
+release_tag=v0.8.24
+git clone --depth 1 --branch "$release_tag" \
+  https://github.com/it-nsk/logban.git logban
+cd logban
 ```
 
 ## Вариант 1: LogBan на хосте
@@ -39,28 +41,28 @@ curl -fsS http://127.0.0.1:18080/
 sudo dnf install -y iptables-nft
 ```
 
-Установите AntiDDoS на хосте (если он ещё не установлен) и подключите готовый
+Установите LogBan на хосте (если он ещё не установлен) и подключите готовый
 пример конфигурации:
 
 ```sh
-sudo bash scripts/install.sh --web --no-start
-sudo install -o root -g antiddos -m 0640 \
-  examples/docker-nginx-host/logban.config.json /etc/antiddos/config.json
-sudo setfacl -m u:antiddos:rx,d:u:antiddos:r-- /srv/logban/nginx-logs
-sudo setfacl -m u:antiddos:r-- /srv/logban/nginx-logs/{access,error}.log
-sudo bash scripts/install.sh --web
+sudo bash scripts/install.sh --version "$release_tag" --web --no-start
+sudo install -o root -g logban -m 0640 \
+  examples/docker-nginx-host/logban.config.json /etc/logban/config.json
+sudo setfacl -m u:logban:rx,d:u:logban:r-- /srv/logban/nginx-logs
+sudo setfacl -m u:logban:r-- /srv/logban/nginx-logs/{access,error}.log
+sudo bash scripts/install.sh --version "$release_tag" --web
 ```
 
 Пакет `acl` нужен для `setfacl`. В конфигурации пути должны быть путями хоста,
 например `/srv/logban/nginx-logs/access.log` и `error.log`. Убедитесь, что
-служба `antiddos` может читать каталог и файлы после ротации. Пример работает в
+служба `logban` может читать каталог и файлы после ротации. Пример работает в
 `dry_run`; после 10 запросов к `/` за 5 секунд и запроса к отсутствующему файлу
 проверьте срабатывания:
 
 ```sh
 for i in 1 2 3 4 5 6 7 8 9 10; do curl -fsS http://127.0.0.1:18080/ >/dev/null; done
 curl -sS -o /dev/null http://127.0.0.1:18080/nginx/error
-sudo journalctl -u antiddos.service -n 50 --no-pager
+sudo journalctl -u logban.service -n 50 --no-pager
 ```
 
 Ожидаются правила `docker-nginx-access-burst` и `docker-nginx-error-probe`.
@@ -78,7 +80,7 @@ sudo journalctl -u antiddos.service -n 50 --no-pager
 cd examples/docker-nginx-host
 sudo install -d -m 0755 /srv/logban/nginx-logs
 sudo docker compose --profile container-logban build \
-  --build-arg LOGBAN_VERSION=v0.8.23 logban
+  --build-arg LOGBAN_VERSION="$release_tag" logban
 sudo docker compose --profile container-logban up -d --wait
 ```
 
@@ -98,10 +100,10 @@ sudo docker compose logs --tail=100 logban
 sudo docker compose --profile container-logban down
 ```
 
-В Dockerfile по умолчанию указан более старый примерный тег. Команда `build`
-выше явно фиксирует образ на v0.8.23; повторяйте её после изменения тега.
+Dockerfile требует явный `LOGBAN_VERSION`. Команда `build`
+выше фиксирует образ на выбранном выпуске; повторяйте её после изменения тега.
 Конфигурация контейнера —
-[`logban.container.json`](../../examples/docker-nginx-host/logban.container.json).
+[`logban.container.json`](../examples/docker-nginx-host/logban.container.json).
 Пути в ней являются путями **внутри** контейнера (`/logs/nginx/...`), а не
 путями хоста. Образ собирается для `linux/amd64`; на другой архитектуре этот
 пример не обещает готовый запуск.
@@ -117,4 +119,4 @@ sudo docker compose --profile container-logban down
   systemd и soft-block используйте отдельную, явно проверенную схему установки;
   этот Compose-профиль сам по себе их не настраивает.
 
-См. также [Quick Start](quick-start.md) и [конфигурацию Docker в README](../../README.md#logban-на-хосте-nginx-в-docker).
+См. также [Quick Start](../README.md#быстрый-старт) и [пример Docker Compose](../examples/docker-nginx-host/compose.yaml).
