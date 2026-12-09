@@ -28,6 +28,8 @@ readonly old_challenge_state=/var/lib/antiddos-challenge
 readonly new_challenge_state=/var/lib/logban-challenge
 readonly old_dropin=/etc/systemd/system/antiddos.service.d
 readonly new_dropin=/etc/systemd/system/logban.service.d
+readonly old_web_dropin=/etc/systemd/system/antiddos-web.service.d
+readonly new_web_dropin=/etc/systemd/system/logban-web.service.d
 readonly stamp=$(date +%Y%m%d%H%M%S)
 
 say() { printf '%s\n' "$*"; }
@@ -157,7 +159,7 @@ for pair in \
     "$old_env:$new_env" "$old_web_env:$new_web_env" \
     "$old_web_state:$new_web_state" "$old_challenge_cfg:$new_challenge_cfg" \
     "$old_challenge_state:$new_challenge_state" \
-    "$old_dropin:$new_dropin"; do
+    "$old_dropin:$new_dropin" "$old_web_dropin:$new_web_dropin"; do
     old_path=${pair%%:*}; new_path=${pair#*:}
     [[ -e "$old_path" || -L "$old_path" ]] || continue
     [[ -e "$new_path" || -L "$new_path" ]] || continue
@@ -167,7 +169,7 @@ done
 
 legacy_install=0
 for legacy_path in "$old_bin" "$old_cfg" "$old_state" "$old_env" "$old_web_env" \
-    "$old_web_state" "$old_challenge_cfg" "$old_dropin" \
+    "$old_web_state" "$old_challenge_cfg" "$old_dropin" "$old_web_dropin" \
     "$old_challenge_state" \
     /etc/systemd/system/antiddos.service /etc/systemd/system/antiddos-web.service \
     /etc/systemd/system/antiddos-challenge.service /etc/systemd/system/antiddos-legacy.service; do
@@ -180,8 +182,21 @@ for legacy_path in "$old_bin" "$old_cfg" "$old_state" "$old_env" "$old_web_env" 
 done
 if (( ! legacy_install )); then
     say 'no legacy antiddos installation found; nothing to migrate'
-    exit 0
+    if [[ ! -d "$new_web_env" || -L "$new_web_env" ]]; then
+        exit 0
+    fi
+    say 'found a web environment directory left by an interrupted migration; repairing it'
 fi
+
+# systemd ignores an EnvironmentFile path that is a directory. Preserve such
+# paths before installing the regular LogBan environment file, keeping the
+# failed/legacy contents available for manual recovery.
+for environment_path in "$old_web_env" "$new_web_env"; do
+    if [[ -d "$environment_path" && ! -L "$environment_path" ]]; then
+        mv -- "$environment_path" "${environment_path}.legacy-${stamp}"
+        say "moved web environment directory ${environment_path} to ${environment_path}.legacy-${stamp}"
+    fi
+done
 
 # Check ACL migration prerequisites before stopping any service. This keeps a
 # standalone invocation from taking down the daemon and then discovering that
@@ -241,6 +256,7 @@ copy_if_absent "$old_web_state" "$new_web_state" 0700
 copy_if_absent "$old_challenge_cfg" "$new_challenge_cfg" 0700
 copy_if_absent "$old_challenge_state" "$new_challenge_state" 0700
 copy_if_absent "$old_dropin" "$new_dropin" 0755
+copy_if_absent "$old_web_dropin" "$new_web_dropin" 0755
 
 # Environment files are read by the corresponding unprivileged services.
 # `install` creates them as root-owned, so restore the service group explicitly.
@@ -255,6 +271,19 @@ for env_file in "$new_env" "$new_web_env"; do
         say "renamed legacy environment keys in ${env_file}; backup is ${env_file}.legacy-${stamp}"
     fi
 done
+
+# Drop-ins can override the listener or origin with the old variable names.
+# Rewrite only those references and retain a per-file backup for rollback.
+if [[ -d "$new_web_dropin" ]]; then
+    for override in "$new_web_dropin"/*.conf; do
+        [[ -f "$override" ]] || continue
+        if grep -q 'ANTIDDOS_WEB_' "$override"; then
+            cp -a -- "$override" "${override}.legacy-${stamp}"
+            sed -i 's/ANTIDDOS_WEB_/LOGBAN_WEB_/g' "$override"
+            say "renamed legacy web environment references in ${override}; backup is ${override}.legacy-${stamp}"
+        fi
+    done
+fi
 
 # Move the standard SQLite filename and its sidecars before rewriting the
 # config. The daemon is stopped above, so SQLite has no open WAL handles.
@@ -306,6 +335,7 @@ link_legacy_path "$old_web_state" "$new_web_state"
 link_legacy_path "$old_challenge_cfg" "$new_challenge_cfg"
 link_legacy_path "$old_challenge_state" "$new_challenge_state"
 link_legacy_path "$old_dropin" "$new_dropin"
+link_legacy_path "$old_web_dropin" "$new_web_dropin"
 
 migrate_log_acls
 

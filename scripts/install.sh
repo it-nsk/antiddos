@@ -97,6 +97,53 @@ terminal_has_color() {
     [[ -t "$1" && "${TERM:-dumb}" != dumb && -z "${NO_COLOR:-}" ]]
 }
 
+check_web_listener_before_migration() {
+    local env_file="" listen="127.0.0.1:8080" value port
+    local candidate unit
+
+    # EnvironmentFile must be a regular file. A directory here is silently
+    # ignored by systemd; migration preserves such directories as backups.
+    for candidate in /etc/default/logban-web /etc/default/antiddos-web; do
+        if [[ -f "$candidate" && -z "$env_file" ]]; then
+            env_file="$candidate"
+        fi
+    done
+
+    # A previous installation may have kept the listener override in a
+    # systemd unit or drop-in. Resolve those values before falling back to the
+    # packaged 127.0.0.1:8080 default.
+    for candidate in \
+        /etc/systemd/system/antiddos-web.service \
+        /etc/systemd/system/logban-web.service \
+        /etc/systemd/system/antiddos-web.service.d/*.conf \
+        /etc/systemd/system/logban-web.service.d/*.conf; do
+        [[ -f "$candidate" ]] || continue
+        value="$(sed -n 's/^[[:space:]]*Environment=.*\(LOGBAN_WEB_LISTEN\|ANTIDDOS_WEB_LISTEN\)=\([^[:space:]]*\).*/\2/p' "$candidate" | tail -n 1)"
+        value="${value%\"}"
+        value="${value#\"}"
+        [[ -n "$value" ]] && listen="$value"
+    done
+    if [[ -n "$env_file" ]]; then
+        value="$(sed -n 's/^[[:space:]]*LOGBAN_WEB_LISTEN[[:space:]]*=[[:space:]]*//p; s/^[[:space:]]*ANTIDDOS_WEB_LISTEN[[:space:]]*=[[:space:]]*//p' "$env_file" | tail -n 1)"
+        value="${value%\"}"
+        value="${value#\"}"
+        [[ -n "$value" ]] && listen="$value"
+    fi
+    port="${listen##*:}"
+    [[ "$port" =~ ^[0-9]+$ ]] || fail "invalid web listener ${listen} in ${env_file:-the service defaults}"
+
+    # The migration helper stops the old web unit immediately afterwards, so
+    # its own listener is allowed. Any other listener must be resolved first.
+    for unit in logban-web.service antiddos-web.service; do
+        if systemctl is-active --quiet "$unit" 2>/dev/null; then
+            return 0
+        fi
+    done
+    if ss -H -ltn "sport = :${port}" 2>/dev/null | awk 'NF { found=1 } END { exit found ? 0 : 1 }'; then
+        fail "web listener ${listen} is already occupied; configure LOGBAN_WEB_LISTEN in /etc/default/logban-web or stop the owning service before upgrading"
+    fi
+}
+
 summary_row() {
     local label="$1" color="$2" item="$3" detail="$4"
     if terminal_has_color 1; then
@@ -734,6 +781,8 @@ if [[ -f /etc/systemd/system/logban-web.service ]]; then
 fi
 if ((install_web)); then
     [[ -f "${build_dir}/logban-web.service" ]] || fail "release has no web UI; install a release containing the web feature"
+    command -v ss >/dev/null || fail "install the package providing 'ss' and rerun the installer"
+    check_web_listener_before_migration
 fi
 [[ -x "${build_dir}/migrate-legacy-install.sh" ]] ||
     fail "installation payload is missing executable migrate-legacy-install.sh"
