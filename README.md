@@ -16,11 +16,11 @@ LogBan анализирует журналы Nginx и других источн�
 Первый запуск состоит из трёх действий. Штатный сервис применяет изменения,
 сохранённые в UI, с коротким автоматическим перезапуском LogBan.
 
-1. На сервере скачайте установщик LogBan `v0.8.26` и установите daemon и
+1. На сервере скачайте установщик LogBan `v0.8.27` и установите daemon и
    веб-панель:
 
 ```shell
-release_tag=v0.8.26
+release_tag=v0.8.27
 curl -fsSL "https://raw.githubusercontent.com/it-nsk/logban/${release_tag}/scripts/install.sh" -o /tmp/logban-install.sh
 sudo bash /tmp/logban-install.sh --version "$release_tag" --web --skip-nginx-setup
 ```

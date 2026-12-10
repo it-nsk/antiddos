@@ -19,7 +19,7 @@ sudo cp -a /etc/antiddos /etc/antiddos.before-logban
 с теми же опциями панели, что использовались при установке:
 
 ```sh
-release_tag=v0.8.26
+release_tag=v0.8.27
 curl -fsSL "https://raw.githubusercontent.com/it-nsk/logban/${release_tag}/scripts/install.sh" \
   -o /tmp/logban-install.sh
 sudo bash /tmp/logban-install.sh --version "$release_tag" --web --skip-nginx-setup
@@ -82,7 +82,7 @@ sudo -u logban /usr/local/bin/logban monitor --once --limit 50
 не должен заменять существующий `/etc/logban/config.json`:
 
 ```sh
-release_tag=v0.8.26
+release_tag=v0.8.27
 sudo cp -a /etc/logban/config.json /etc/logban/config.json.before-update
 curl -fsSL "https://raw.githubusercontent.com/it-nsk/logban/${release_tag}/scripts/install.sh" \
   -o /tmp/logban-install.sh
