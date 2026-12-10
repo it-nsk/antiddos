@@ -205,7 +205,8 @@ print_install_summary() {
             printf '    Open the panel in your browser: %s\n' "$web_origin"
         fi
         if ((web_admin_created)); then
-            echo '    Sign in as admin with the password you just set.'
+            echo '    Username: admin'
+            echo '    Password: ******** (the password you set during installation)'
         fi
         echo '    In Rules and filters, review the log sources and rules, then save any changes.'
     fi
