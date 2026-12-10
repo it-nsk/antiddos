@@ -182,4 +182,5 @@ build_dir="$(mktemp -d)"
 trap 'find "$build_dir" -type f -delete; find "$build_dir" -depth -type d -empty -delete' EXIT
 configure_web_https
 printf '\nOpen the LogBan panel: %s/\n' "$web_https_origin"
-echo 'Sign in with the account you created during installation.'
+echo 'Default username: admin'
+echo 'Use the password you set during installation.'
