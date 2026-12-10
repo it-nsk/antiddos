@@ -255,7 +255,7 @@ function CaptchaRuleHelp() {
         Проверка:{" "}
         <code>sudo /usr/local/bin/logban soft-block doctor --config /etc/logban/config.json --site &lt;site_id&gt;</code>.{" "}
         <a
-          href="https://github.com/it-nsk/logban#soft-block-captcha-setup"
+          href="https://github.com/it-nsk/logban/blob/dev/docs/captcha.md"
           target="_blank"
           rel="noreferrer"
         >
@@ -2304,7 +2304,7 @@ function Whitelist({
         nftables: служба сохраняет <code>CAP_NET_ADMIN</code> и блокирует IP на
         портах <code>block_tcp_ports</code>.{" "}
         <a
-          href="https://github.com/it-nsk/logban#nftables-blocking-setup"
+          href="https://github.com/it-nsk/logban/blob/dev/docs/firewall.md"
           target="_blank"
           rel="noreferrer"
         >
@@ -2317,7 +2317,7 @@ function Whitelist({
         iptables+ipset: служба добавляет IP в свои временные sets и блокирует их
         на портах <code>block_tcp_ports</code>.{" "}
         <a
-          href="https://github.com/it-nsk/logban#iptables-ipset-blocking-setup"
+          href="https://github.com/it-nsk/logban/blob/dev/docs/firewall.md"
           target="_blank"
           rel="noreferrer"
         >
@@ -2330,7 +2330,7 @@ function Whitelist({
         CAPTCHA: <code>CAP_NET_ADMIN</code> не используется; нужны checker и
         подключение <code>auth_request</code> в Nginx.{" "}
         <a
-          href="https://github.com/it-nsk/logban#soft-block-captcha-setup"
+          href="https://github.com/it-nsk/logban/blob/dev/docs/captcha.md"
           target="_blank"
           rel="noreferrer"
         >
@@ -2667,7 +2667,7 @@ function Whitelist({
                 {formatHelp[sourceDraft.format]}{" "}
                 {sourceDraft.format === "nginx_custom" && (
                   <a
-                    href="https://github.com/it-nsk/logban#nginx-custom-log-format"
+                    href="https://github.com/it-nsk/logban/blob/dev/docs/rules.md#перед-началом"
                     target="_blank"
                     rel="noreferrer"
                   >

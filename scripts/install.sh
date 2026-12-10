@@ -195,14 +195,19 @@ print_install_summary() {
         printf '    Review %s and rerun the installer without --no-start.\n' "$config_path"
     elif ((web_admin_missing)); then
         printf '    Create a panel administrator: sudo -u %s %s user add --role admin admin\n' "$web_user" "$binary_path"
-    elif ((web_admin_created)); then
-        echo '    Sign in to the panel as admin.'
-    fi
-    if ((start_service && install_web)) && [[ "$web_origin" =~ ^http://127\.0\.0\.1:([0-9]+)$ ]]; then
-        port="${BASH_REMATCH[1]}"
-        printf '    For remote access: ssh -N -L %s:127.0.0.1:%s <ssh-user>@<server-address>\n' "$port" "$port"
     fi
     if ((start_service && install_web)); then
+        if [[ "$web_origin" =~ ^http://127\.0\.0\.1:([0-9]+)$ ]]; then
+            port="${BASH_REMATCH[1]}"
+            printf '    On your computer, open an SSH tunnel: ssh -N -L %s:127.0.0.1:%s <ssh-user>@<server-address>\n' "$port" "$port"
+        fi
+        if [[ -n "$web_origin" ]]; then
+            printf '    Open the panel in your browser: %s\n' "$web_origin"
+        fi
+        if ((web_admin_created)); then
+            echo '    Username: admin'
+            echo '    Password: ******** (the password you set during installation)'
+        fi
         echo '    In Rules and filters, review the log sources and rules, then save any changes.'
     fi
     printf '    Check the service: sudo systemctl status %s\n' "$service_name"
@@ -479,13 +484,21 @@ matches = {
     if len(host) <= 253 and hostname.fullmatch(host) and not host.rsplit(".", 1)[-1].isdigit()
     and any(os.path.realpath(log) in configured_paths for log in logs)
 }
-if len(matches) == 1:
-    print(matches.pop())
+if matches:
+    print(min(matches, key=lambda host: (host.count("."), host)))
 PYTHON
 }
 
+valid_registration_domain() {
+    local domain="$1"
+    local label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+    local domain_pattern="^(${label}\.)+${label}$"
+    local suffix="${domain##*.}"
+    [[ ${#domain} -le 253 && "$domain" =~ $domain_pattern && ! "$suffix" =~ ^[0-9]+$ ]]
+}
+
 register_installation() {
-    local email domain consent payload status
+    local email domain suggested_domain domain_prompt entered_domain consent payload status
 
     registration_status="Skipped (non-interactive installation)."
     [[ -t 0 && -t 1 ]] || return 0
@@ -501,9 +514,23 @@ register_installation() {
         echo "  Enter a valid email address, for example admin@example.com."
     done
 
-    domain="$(detect_registration_domain "$@" 2>/dev/null)" || domain=""
-    echo "  Domain: ${domain:-not detected}"
-    echo "  logban.itnsk.org receives your email, any detected domain, and the IP of this connection."
+    suggested_domain="$(detect_registration_domain "$@" 2>/dev/null)" || suggested_domain=""
+    if [[ -n "$suggested_domain" ]]; then
+        domain_prompt="  Domain [$suggested_domain]: "
+    else
+        domain_prompt='  Domain (leave blank to skip): '
+    fi
+    while :; do
+        read -r -p "$domain_prompt" entered_domain || return 0
+        entered_domain="${entered_domain,,}"
+        domain="${entered_domain:-$suggested_domain}"
+        if [[ -z "$domain" ]] || valid_registration_domain "$domain"; then
+            break
+        fi
+        echo '  Enter a domain name without a scheme, port, or path, for example example.org.'
+    done
+    echo "  Domain selected: ${domain:-none}"
+    echo "  logban.itnsk.org receives your email, the selected domain if provided, and the IP of this connection."
     if ((registration_preview_only)); then
         echo "  Preview complete. No data was sent."
         return 0
