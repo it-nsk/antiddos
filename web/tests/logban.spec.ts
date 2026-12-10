@@ -68,6 +68,72 @@ test('blocks can be filtered by rule together with the IP search',async({page})=
  await page.locator('#block-search').fill('203.0.113.');
  await expect(page.locator('#block-list')).toContainText('203.0.113.77');
 });
+test('incident chart stays visible with many rule legend entries', async ({page}) => {
+ await page.route('**/api/config', async route => {
+  const response = await route.fetch();
+  const body = await response.json();
+  const template = body.config.rules[0];
+  body.config.rules = [...body.config.rules, ...Array.from({length: 40}, (_, index) => ({
+   ...template,
+   id: `synthetic-chart-rule-${index + 1}`,
+  }))];
+  await route.fulfill({response, json: body});
+ });
+ await login(page);
+ await page.goto('/#incidents');
+ const legend = page.locator('#hit-legend');
+ await expect(legend).toBeVisible();
+ await expect.poll(async () => legend.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+ const canvas = page.locator('#hit-chart canvas').first();
+ await expect(canvas).toBeVisible();
+ await expect.poll(async () => canvas.boundingBox()).not.toBeNull();
+ expect((await canvas.boundingBox())!.width).toBeGreaterThan(0);
+ expect((await canvas.boundingBox())!.height).toBeGreaterThan(0);
+ await page.goto('/#dashboard');
+ await expect(page.locator('#hit-chart canvas').first()).toBeVisible();
+ await page.goto('/#incidents');
+ await expect(page.locator('#hit-chart canvas').first()).toBeVisible();
+ await page.goto('/#dashboard');
+ await expect(page.locator('#hit-chart canvas').first()).toBeVisible();
+});
+test('log charts stay visible with many synthetic sources', async ({page}) => {
+ const errors:string[] = [];
+ page.on('pageerror', error => errors.push(error.message));
+ await page.route('**/api/config', async route => {
+  const response = await route.fetch();
+  const body = await response.json();
+  body.config.sources = [...body.config.sources, ...Array.from({length: 40}, (_, index) => ({
+   id: `synthetic-log-${index + 1}`,
+   path: `/tmp/synthetic-log-${index + 1}.log`,
+   format: 'nginx_combined',
+  }))];
+  await route.fulfill({response, json: body});
+ });
+ await page.route('**/api/dashboard**', async route => {
+  const response = await route.fetch();
+  const body = await response.json();
+  const time = Math.floor(Date.now() / 1000);
+  body.source_points = body.config?.sources?.map((source:any) => ({source_id: source.id, points: [{time, requests: 4, bytes: 1024}]})) ??
+   Array.from({length: 40}, (_, index) => ({source_id: `synthetic-log-${index + 1}`, points: [{time, requests: 4, bytes: 1024}]}));
+  await route.fulfill({response, json: body});
+ });
+ await login(page);
+ await page.goto('/#logs');
+ const legends = [page.locator('#log-legend'), page.locator('#log-traffic-legend')];
+ for (const legend of legends) {
+  await expect(legend).toBeVisible();
+  await expect.poll(async () => legend.locator('button').count()).toBeGreaterThan(35);
+  await expect.poll(async () => legend.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+ }
+ for (const selector of ['#log-chart canvas', '#log-traffic-chart canvas']) {
+  const canvas = page.locator(selector).first();
+  await expect(canvas).toBeVisible();
+  const bounds = await canvas.boundingBox();
+  expect(bounds?.width).toBeGreaterThan(0);
+  expect(bounds?.height).toBeGreaterThan(0);
+ }
+ expect(errors).toEqual([]);
+});
 test('rule edits persist on backend and after reload; server validation stays visible',async({page})=>{
  await login(page);await page.goto('/#rules');
  await page.getByRole('button',{name:'Редактировать homepage',exact:true}).click();

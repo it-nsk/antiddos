@@ -134,6 +134,16 @@
   line-height: 1;
   pointer-events: none;
 }
+.series-chart-legend,
+#hit-legend,
+#log-legend,
+#log-traffic-legend {
+  max-height: 12rem;
+  overflow-y: auto;
+  align-content: start;
+  overscroll-behavior: contain;
+  padding-right: .25rem;
+}
 .series-tooltip strong { display: block; margin-bottom: .25rem; }
 .series-reading:not([hidden]) {
   display: grid;

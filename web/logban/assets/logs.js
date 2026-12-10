@@ -24,7 +24,7 @@ function initLogs({sources: demoSources, frames}, records, detectionsRange) {
       const palette = ['#d78c34', '#10828f', '#9370b5', '#4385f5'];
       const lines = names.map(name => {
         const index = demoSources.indexOf(name);
-        return {name, index, color: palette[index < 0 ? 3 : index]};
+        return {name, index, color: palette[index < 0 ? palette.length - 1 : index % palette.length]};
       });
       graph = createSeriesChart(get, lines, frames, range, 'Обращений', {rateUnit: 'зап/с', axisUnit: ''});
       traffic = createSeriesChart(key => get('traffic-' + key), lines,

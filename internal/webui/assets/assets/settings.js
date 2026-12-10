@@ -44,6 +44,7 @@ function showPage() {
       link.removeAttribute('aria-current');
     }
   }
+  document.dispatchEvent(new Event('logban-layout'));
 }
 
 window.addEventListener('hashchange', showPage);

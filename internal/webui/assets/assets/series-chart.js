@@ -235,10 +235,16 @@ function createSeriesChart(get, lines, frames, range, quantity, {rateUnit = '', 
     draw();
   });
   observer.observe(host);
+  // Charts can be moved between hidden dashboard sections.  ResizeObserver
+  // does not fire reliably when the host was created while its section was
+  // hidden, so give the layout switch an explicit redraw hook.
+  const redrawAfterLayout = () => draw();
+  document.addEventListener('logban-layout', redrawAfterLayout);
   return {
     draw,
     destroy() {
       observer.disconnect();
+      document.removeEventListener('logban-layout', redrawAfterLayout);
       tip.remove();
       selection.remove();
       if (typeof finishSelection === 'function') document.removeEventListener('mouseup', finishSelection);
