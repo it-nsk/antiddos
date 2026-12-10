@@ -117,10 +117,11 @@ EOF
     systemctl reload nginx.service
     if ! curl --disable --noproxy '*' --fail --silent --show-error --retry 2 --retry-connrefused \
         --connect-timeout 3 --max-time 10 --resolve "${web_https_domain}:${web_https_port}:127.0.0.1" \
-        --output "$backup/login.html" "${web_https_origin}/login.html" ||
-        ! grep -Fq 'id="login-form"' "$backup/login.html"; then
-        fail "LogBan HTTPS check failed for $web_https_origin"
+        --output "$backup/login.html" "${web_https_origin}/login.html" 2> "$backup/https-status"; then
+        fail "LogBan HTTPS check failed for $web_https_origin: $(tail -n 1 "$backup/https-status")"
     fi
+    grep -Fq 'id="login-form"' "$backup/login.html" ||
+        fail "HTTPS endpoint $web_https_origin did not return the LogBan login page"
 )
 
 if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
