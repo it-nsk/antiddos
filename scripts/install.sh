@@ -1152,7 +1152,9 @@ prepare_web_history_directories() {
         if [[ "$exec_start" =~ $pattern ]]; then
             path="${BASH_REMATCH[2]}"
             if ! runuser -u "$web_user" -- test -w "$path" ||
-                ! runuser -u "$web_user" -- test -x "$path"; then
+                ! runuser -u "$web_user" -- test -x "$path" ||
+                { [[ -f "$path/history-jobs.json" ]] &&
+                    ! runuser -u "$web_user" -- test -r "$path/history-jobs.json"; }; then
                 directories+=("$path")
             fi
         fi
@@ -1166,6 +1168,7 @@ import contextlib
 import os
 import pathlib
 import pwd
+import stat
 import subprocess
 import sys
 
@@ -1208,6 +1211,20 @@ def prepare(directory):
             if subprocess.run(["runuser", "-u", web_user, "--", "test", "-x", str(ancestor)]).returncode:
                 grant(ancestor_fd, "--x")
         grant(fd, "rwx")
+        # A previous release may have created the state file as 0600 under the
+        # daemon account. Grant only this known state file read/write access;
+        # never follow links or broaden access to arbitrary result files.
+        try:
+            state_fd = os.open("history-jobs.json", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
+        except FileNotFoundError:
+            return
+        try:
+            state_metadata = os.fstat(state_fd)
+            if not stat.S_ISREG(state_metadata.st_mode) or state_metadata.st_nlink != 1:
+                raise ValueError("history-jobs.json is not a single regular file")
+            grant(state_fd, "rw-")
+        finally:
+            os.close(state_fd)
 
 for raw in set(directories):
     try:

@@ -47,3 +47,22 @@ func TestInstallerMissingCaptchaLog(t *testing.T) {
 		})
 	}
 }
+
+func TestInstallerRepairsExistingHistoryStateACL(t *testing.T) {
+	data, err := os.ReadFile("../../scripts/install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	for _, want := range []string{
+		`test -r "$path/history-jobs.json"`,
+		`os.open("history-jobs.json", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)`,
+		`stat.S_ISREG(state_metadata.st_mode)`,
+		`state_metadata.st_nlink != 1`,
+		`grant(state_fd, "rw-")`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("installer history ACL repair is missing %q", want)
+		}
+	}
+}
