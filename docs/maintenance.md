@@ -100,6 +100,71 @@ sudo systemctl restart logban
 
 Подключение CAPTCHA описано в [руководстве настройки](captcha.md).
 
+## Веб-панель по HTTPS
+
+После установки LogBan с `--web` запустите отдельный скрипт на сервере с
+работающим Nginx и выпущенным сертификатом для домена панели:
+
+```sh
+sudo bash scripts/setup-web-https.sh
+```
+
+Скрипт предлагает домен по настроенным журналам Nginx и порт `17002`.
+Оба значения можно изменить. Скрипт ищет сертификат в
+`/etc/letsencrypt/live/<домен>/`. Если нужны другие файлы, он попросит
+указать каталог с `fullchain.pem` и `privkey.pem`. После проверки скрипт
+выведет адрес панели. Домен должен вести на сервер Nginx, а внешний порт
+должен быть доступен с рабочего компьютера.
+
+### Ручная настройка
+
+Панель LogBan слушает `127.0.0.1:8080`. Для доступа без SSH-туннеля поставьте
+перед ней Nginx с TLS-сертификатом для домена панели. Пример использует адрес
+`https://logban.example.org:17002/`. Замените домен и пути к сертификату
+своими значениями.
+
+1. В файле `/etc/default/logban-web` укажите адрес браузера с портом и без
+   завершающего слеша:
+
+   ```sh
+   LOGBAN_WEB_LISTEN=127.0.0.1:8080
+   LOGBAN_WEB_ORIGIN=https://logban.example.org:17002
+   ```
+
+2. Добавьте виртуальный хост в конфигурацию Nginx:
+
+   ```nginx
+   server {
+       listen 17002 ssl;
+       server_name logban.example.org;
+
+       ssl_certificate /etc/letsencrypt/live/logban.example.org/fullchain.pem;
+       ssl_certificate_key /etc/letsencrypt/live/logban.example.org/privkey.pem;
+
+       location / {
+           proxy_pass http://127.0.0.1:8080;
+           proxy_set_header Host $http_host;
+       }
+   }
+   ```
+
+   `$http_host` сохраняет порт `17002` в заголовке `Host`, который панель
+   сверяет со значением `LOGBAN_WEB_ORIGIN`.
+
+3. Проверьте конфигурацию и примените её:
+
+   ```sh
+   sudo nginx -t && sudo systemctl reload nginx
+   sudo systemctl restart logban-web
+   ```
+
+   Откройте `https://logban.example.org:17002/`. Домен должен вести на сервер
+   Nginx, а порт `17002` должен быть доступен с рабочего компьютера.
+
+Панель принимает один адрес браузера за раз. Чтобы использовать
+[SSH-туннель](../README.md#быстрый-старт) вместо HTTPS-адреса, задайте
+`LOGBAN_WEB_ORIGIN=http://127.0.0.1:8080` и перезапустите `logban-web`.
+
 ## Управление пользователями панели
 
 Команды выполняются от имени системного пользователя веб-панели:
