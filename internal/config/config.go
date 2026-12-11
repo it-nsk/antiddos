@@ -322,7 +322,7 @@ func decode(input io.Reader, path, logFile string) (Config, error) {
 	}
 	blockDuration := DefaultBlockDuration
 	if raw.BlockDuration != "" {
-		blockDuration, err = time.ParseDuration(raw.BlockDuration)
+		blockDuration, err = ParseDuration(raw.BlockDuration)
 		if err != nil {
 			return Config{}, fmt.Errorf("config %q: block_duration: %w", path, err)
 		}
@@ -673,7 +673,7 @@ func parseRule(raw rawRuleConfig) (RuleConfig, error) {
 	}
 	if raw.RepeatBlockMaxDuration != "" {
 		var err error
-		repeatMax, err = time.ParseDuration(raw.RepeatBlockMaxDuration)
+		repeatMax, err = ParseDuration(raw.RepeatBlockMaxDuration)
 		if err != nil || repeatMax < time.Second {
 			return RuleConfig{}, fmt.Errorf("repeat_block_max_duration must be a positive duration")
 		}
@@ -686,7 +686,7 @@ func parseRule(raw rawRuleConfig) (RuleConfig, error) {
 			blockPermanent = true
 		} else {
 			var err error
-			blockDuration, err = time.ParseDuration(raw.BlockDuration)
+			blockDuration, err = ParseDuration(raw.BlockDuration)
 			if err != nil || blockDuration < time.Second {
 				return RuleConfig{}, fmt.Errorf("block_duration must be permanent or a positive duration")
 			}

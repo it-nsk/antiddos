@@ -65,25 +65,16 @@ function initBlocks(items, manualAction, currentConfig) {
   durationSelect.replaceChildren();
   const usesIPSet = manualAction === 'iptables';
   const durations = usesIPSet
-    ? [['5 минут','5m'],['1 час','1h'],['1 день','24h'],['7 дней','168h'],['24 дня','576h'],['Своё значение','custom']]
-    : [['5 минут','5m'],['1 час','1h'],['1 день','24h'],['7 дней','168h'],['30 дней','720h'],['1 год','8760h'],['Своё значение','custom']];
+    ? [['5 минут','5m'],['1 час','1h'],['1 день','1d'],['7 дней','7d'],['24 дня','24d'],['Своё значение','custom']]
+    : [['5 минут','5m'],['1 час','1h'],['1 день','1d'],['7 дней','7d'],['30 дней','30d'],['1 год','365d'],['Своё значение','custom']];
   for (const [label, duration] of durations) {
       const option=document.createElement('option'); option.value=duration; option.textContent=label + (duration !== 'custom' ? ' (' + duration + ')' : ''); durationSelect.append(option);
   }
   durationSelect.addEventListener('change', () => { customDuration.hidden = durationSelect.value !== 'custom'; });
   const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  const cities = {'Europe/Moscow': 'Москва', 'Asia/Yekaterinburg': 'Екатеринбург', 'Asia/Omsk': 'Омск', 'Asia/Novosibirsk': 'Новосибирск', 'Asia/Krasnoyarsk': 'Красноярск', 'Asia/Irkutsk': 'Иркутск', 'Asia/Yakutsk': 'Якутск', 'Asia/Vladivostok': 'Владивосток'};
   function zone() { return localStorage.getItem('logban-timezone') || browserZone; }
-  function caption(name = zone(), at = Date.now()) {
-    if (name === 'UTC') return 'UTC';
-    const values = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {timeZone: name, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'}).formatToParts(new Date(at)).filter(part => part.type !== 'literal').map(part => [part.type, part.value]));
-    const minutes = (Date.UTC(values.year, Number(values.month) - 1, values.day, values.hour, values.minute) - Math.floor(at / 60000) * 60000) / 60000;
-    const sign = minutes < 0 ? '−' : '+';
-    const absolute = Math.abs(minutes);
-    const offset = `UTC${sign}${Math.floor(absolute / 60)}${absolute % 60 ? ':' + String(absolute % 60).padStart(2, '0') : ''}`;
-    return offset + ' · ' + (cities[name] || name);
-  }
-  const time = seconds => new Date(seconds * 1000).toLocaleString('ru-RU', {timeZone: zone()});
+  function caption(name = zone(), at = Date.now()) { return window.logbanFormatDateTime(at, name).split(' ').at(-1); }
+  const time = seconds => window.logbanFormatDateTime(seconds * 1000, zone());
   async function unblock(ip) {
     try {
       await requestAPI('blocks/unblock', 'POST', {ip});
@@ -92,9 +83,10 @@ function initBlocks(items, manualAction, currentConfig) {
     } catch(error) { showBackendStatus(error.message); }
   }
   function parseDuration(value) {
-    const match = /^(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m)?(?:(\d+(?:\.\d+)?)s)?$/.exec(value.trim());
-    const seconds = Number(match?.[1]||0)*3600 + Number(match?.[2]||0)*60 + Number(match?.[3]||0);
-    if (!match || !match[0].replace(/[hms]/g, '').trim() || !(seconds > 0)) throw new Error('Укажите срок в формате 15m, 2h30m или 576h');
+    const text = value.trim().toLowerCase();
+    const match = /^(?:(\d+(?:\.\d+)?)d)?(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m)?(?:(\d+(?:\.\d+)?)s)?$/.exec(text);
+    const seconds = Number(match?.[1]||0)*86400 + Number(match?.[2]||0)*3600 + Number(match?.[3]||0)*60 + Number(match?.[4]||0);
+    if (!match || !match[0].replace(/[dhms]/g, '').trim() || !(seconds > 0)) throw new Error('Укажите срок в формате 15m, 2h30m или 30d');
     if (usesIPSet && seconds > 2147483) throw new Error('ipset поддерживает не более 596ч 31м 23с. Для более долгой блокировки выберите nftables.');
     return seconds * 1000;
   }

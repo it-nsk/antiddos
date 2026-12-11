@@ -1,4 +1,12 @@
 function initLogs({sources: demoSources, frames}, records, detectionsRange) {
+  const siNumber = new Intl.NumberFormat('ru-RU', {maximumSignificantDigits: 3});
+  function siValue(value, units) {
+    let scaled = Math.abs(value), index = 0;
+    while (scaled >= 1000 && index < units.length - 1) { scaled /= 1000; index++; }
+    return siNumber.format(value / (1000 ** index)) + ' ' + units[index];
+  }
+  const formatBytes = value => siValue(value, ['B','kB','MB','GB','TB','PB','EB']);
+  const formatBitRate = value => siValue(value, ['bit/s','kbit/s','Mbit/s','Gbit/s','Tbit/s','Pbit/s','Ebit/s']);
   function recentRecords(source, start, finish, limit) {
     return (records[source] ?? []).filter(row => row.time >= start && row.time < finish).sort((a,b)=>b.time-a.time).slice(0, limit);
   }
@@ -28,7 +36,8 @@ function initLogs({sources: demoSources, frames}, records, detectionsRange) {
       });
       graph = createSeriesChart(get, lines, frames, range, 'Обращений', {rateUnit: 'зап/с', axisUnit: ''});
       traffic = createSeriesChart(key => get('traffic-' + key), lines,
-        frames, range, 'Объём ответов', {field: 'responseSizes', rateUnit: 'Мб/с', factor: 8 / 1000000, totalUnit: 'Мб'});
+        frames, range, 'Объём ответов', {field:'responseSizes', rateUnit:'bit/s', factor:8,
+          rateFormatter:formatBitRate, totalFormatter:formatBytes});
     }
     function element(tag, classes, text) {
       const node = document.createElement(tag);
@@ -82,14 +91,13 @@ function initLogs({sources: demoSources, frames}, records, detectionsRange) {
       const classes = ['log-time-col', 'log-ip-col', ''];
       const cells = headers.map((text, index) => {
         const cell = element('th', classes[index] + (index === 1 ? ' text-nowrap' : ''), text);
-        if (index === 0) cell.append(element('span', 'log-time-zone', range.timeZone()));
         return cell;
       });
       get('head').replaceChildren(...cells);
       list.replaceChildren();
       for (const record of pager.rows(rows)) {
         const row = list.insertRow();
-        row.insertCell().textContent = range.format(record.time).slice(11, 19);
+        row.insertCell().textContent = range.display(record.time);
         const address = row.insertCell();
         address.className = 'text-nowrap';
         address.textContent = record.ip;

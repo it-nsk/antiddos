@@ -1,3 +1,18 @@
+function datePartsAt(ms, name) {
+  return Object.fromEntries(new Intl.DateTimeFormat('en-CA', {timeZone:name, year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23'}).formatToParts(new Date(ms)).filter(part => part.type !== 'literal').map(part => [part.type, part.value]));
+}
+function utcOffsetAt(ms, name) {
+  const p = datePartsAt(ms, name);
+  const minutes = (Date.UTC(p.year, Number(p.month)-1, p.day, p.hour, p.minute) - Math.floor(ms/60000)*60000) / 60000;
+  const sign = minutes < 0 ? '−' : '+';
+  const absolute = Math.abs(minutes);
+  return `UTC${sign}${Math.floor(absolute/60)}${absolute%60 ? ':' + String(absolute%60).padStart(2,'0') : ''}`;
+}
+window.logbanFormatDateTime = (ms, name = localStorage.getItem('logban-timezone') || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC') => {
+  const p = datePartsAt(ms, name);
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute} ${utcOffsetAt(ms, name)}`;
+};
+
 function createTimeRange(prefix, snapshot, duration, onChange) {
   const get = name => document.getElementById(prefix + '-' + name);
   const content = document.getElementById('time-range-template').content.cloneNode(true);
@@ -83,7 +98,7 @@ function createTimeRange(prefix, snapshot, duration, onChange) {
   } catch { sessionStorage.removeItem(sessionKey); }
   function caption() {
     const [a, b] = applied.map(iso);
-    get('range-label').textContent = a.slice(5) + ' – ' + (a.slice(0,10) === b.slice(0,10) ? b.slice(11) : b.slice(5)) + ' ' + zoneCaption();
+    get('range-label').textContent = `${a} ${utcOffsetAt(applied[0], zone)} – ${b} ${utcOffsetAt(applied[1], zone)}`;
     toggle.setAttribute('aria-label', 'Выбрать период: ' + get('range-label').textContent);
   }
   const picker = new AirDatepicker(get('calendar'), {
@@ -156,7 +171,7 @@ function createTimeRange(prefix, snapshot, duration, onChange) {
     for (const field of [from, to]) {
       const ms = value(field);
       const error = !Number.isFinite(ms) ? 'Введите дату и время в формате ГГГГ-ММ-ДД ЧЧ:ММ.'
-        : ms > snapshot ? 'Дата и время должны быть не позже ' + iso(snapshot) + ' (' + zoneCaption() + ').' : '';
+        : ms > snapshot ? 'Дата и время должны быть не позже ' + iso(snapshot) + ' (' + utcOffsetAt(snapshot, zone) + ').' : '';
       if (error) {
         field.setCustomValidity(error);
         field.reportValidity();
@@ -206,8 +221,9 @@ function createTimeRange(prefix, snapshot, duration, onChange) {
       onChange();
     },
     following: () => following,
-    timeZone: zoneCaption,
+    timeZone: ms => utcOffsetAt(ms ?? snapshot, zone),
     format: stamp,
+    display: ms => window.logbanFormatDateTime(ms, zone),
     advance(delta, currentTime) {
       if (currentTime !== undefined) snapshot = currentTime;
       if (!following || form.classList.contains('show')) return false;

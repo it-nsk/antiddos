@@ -54,6 +54,7 @@ type Document struct {
 	WhitelistRevision string                      `json:"whitelist_revision"`
 	IgnoreIPs         []string                    `json:"ignore_ips"`
 	Rules             []Rule                      `json:"rules"`
+	BlockDuration     string                      `json:"block_duration"`
 	LogSources        []config.LogSourceConfig    `json:"-"`
 	Sources           []Source                    `json:"sources"`
 	BlockMode         string                      `json:"-"`
@@ -171,7 +172,7 @@ func document(data []byte) (Document, error) {
 	if err != nil {
 		return Document{}, err
 	}
-	d := Document{Revision: revision(data), WhitelistRevision: config.WhitelistRevision(cfg), IgnoreIPs: cfg.Engine.IgnoreIPs, Rules: []Rule{}, Sources: []Source{}, BlockMode: cfg.BlockMode, ManualAction: config.ManualBlockAction(cfg), Actions: cfg.CustomActions}
+	d := Document{Revision: revision(data), WhitelistRevision: config.WhitelistRevision(cfg), IgnoreIPs: cfg.Engine.IgnoreIPs, Rules: []Rule{}, Sources: []Source{}, BlockMode: cfg.BlockMode, BlockDuration: cfg.BlockDuration.String(), ManualAction: config.ManualBlockAction(cfg), Actions: cfg.CustomActions}
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return Document{}, err
@@ -297,7 +298,7 @@ func (s *Service) Save(update Update) (Document, error) {
 		if ruleUpdate.BlockDuration != nil {
 			value := *ruleUpdate.BlockDuration
 			if value != "" && value != "permanent" {
-				duration, err := time.ParseDuration(value)
+				duration, err := config.ParseDuration(value)
 				if err != nil || duration < time.Second {
 					return Document{}, fmt.Errorf("block_duration for rule %q must be permanent or a positive duration", id)
 				}
@@ -307,7 +308,7 @@ func (s *Service) Save(update Update) (Document, error) {
 			return Document{}, fmt.Errorf("repeat_block_multiplier for rule %q must be between 1 and 16", id)
 		}
 		if ruleUpdate.RepeatBlockMaxDuration != nil && *ruleUpdate.RepeatBlockMaxDuration != "" {
-			duration, err := time.ParseDuration(*ruleUpdate.RepeatBlockMaxDuration)
+			duration, err := config.ParseDuration(*ruleUpdate.RepeatBlockMaxDuration)
 			if err != nil || duration < time.Second {
 				return Document{}, fmt.Errorf("repeat_block_max_duration for rule %q must be a positive duration", id)
 			}
@@ -590,7 +591,7 @@ func (s *Service) Save(update Update) (Document, error) {
 			return Document{}, fmt.Errorf("custom action for rule %q requires command", added.ID)
 		}
 		if added.BlockDuration != "" && added.BlockDuration != "permanent" {
-			duration, err := time.ParseDuration(added.BlockDuration)
+			duration, err := config.ParseDuration(added.BlockDuration)
 			if err != nil || duration < time.Second {
 				return Document{}, fmt.Errorf("block_duration for rule %q must be permanent or a positive duration", added.ID)
 			}

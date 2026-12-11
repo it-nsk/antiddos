@@ -136,7 +136,18 @@ function initRules(samples, sourceList) {
       row.insertCell().textContent = rule.source;
       const condition = rule.type === 'cardinality' ? 'уникальных значений' : 'событий';
       row.insertCell().textContent = rule.threshold === 1 ? 'Одно совпадение' : rule.threshold + ' ' + condition + ' / ' + rule.window;
-      row.insertCell().textContent = Array.from(get('action').options).find(option => option.value === rule.action)?.text ?? rule.action;
+      const actionCell = row.insertCell();
+      const actionName = Array.from(get('action').options).find(option => option.value === rule.action)?.text ?? rule.action;
+      actionCell.textContent = actionName;
+      if (rule.action === 'nftables' || rule.action === 'iptables' || rule.action === 'custom' || rule.action?.startsWith('custom:')) {
+        const settings = document.createElement('small');
+        settings.className = 'd-block text-body-secondary';
+        const duration = formatDuration(rule.blockDuration || configState.config.block_duration || '') || 'срок сервера';
+        const repeat = Number(rule.repeatBlockMultiplier) > 1
+          ? ` · Повтор ×${rule.repeatBlockMultiplier}, макс. ${formatDuration(rule.repeatBlockMaxDuration)}` : '';
+        settings.textContent = `Срок: ${duration}${repeat}`;
+        actionCell.append(settings);
+      }
 
       const state = row.insertCell();
       const label = document.createElement('label');
@@ -248,15 +259,15 @@ function initRules(samples, sourceList) {
     get('action').disabled = !editable;
     get('action').title = '';
     const duration = draft.blockDuration || '';
-    const durationPreset = displayDurationPreset(duration, ['5m','15m','1h','24h','168h','576h']);
+    const durationPreset = displayDurationPreset(duration, ['5m','15m','1h','1d','7d','24d']);
     get('block-duration').value = durationPreset || (duration === 'permanent' || !duration ? duration : 'custom');
-    get('block-duration-custom').value = get('block-duration').value === 'custom' ? duration : '';
+    get('block-duration-custom').value = get('block-duration').value === 'custom' ? formatDuration(duration) : '';
     const repeatEnabled = Number(draft.repeatBlockMultiplier) > 1;
     get('repeat-enabled').checked = repeatEnabled;
     get('repeat-multiplier').value = String(repeatEnabled ? draft.repeatBlockMultiplier : 2);
     const repeatMax = draft.repeatBlockMaxDuration || '24h';
-    get('repeat-max-duration').value = displayDurationPreset(repeatMax, ['15m','1h','24h','168h','576h']) || 'custom';
-    get('repeat-max-custom').value = get('repeat-max-duration').value === 'custom' ? repeatMax : '';
+    get('repeat-max-duration').value = displayDurationPreset(repeatMax, ['15m','1h','1d','7d','24d']) || 'custom';
+    get('repeat-max-custom').value = get('repeat-max-duration').value === 'custom' ? formatDuration(repeatMax) : '';
     const ttl = get('captcha-ttl');
     ttl.querySelector('[data-configured-ttl]')?.remove();
     const configuredTTL = draft.captchaTTL || configState.config.soft_block?.cookie_ttl || '30m';
@@ -493,13 +504,29 @@ function initRules(samples, sourceList) {
   }
 
   function durationSeconds(value) {
-    const units = {ns: 1e-9, us: 1e-6, 'µs': 1e-6, ms: 1e-3, s: 1, m: 60, h: 3600};
-    const tokens = value.match(/(\d+(?:\.\d+)?|\.\d+)(ns|us|µs|ms|s|m|h)/g);
-    if (!tokens || tokens.join('') !== value) return null;
+    const units = {ns: 1e-9, us: 1e-6, 'µs': 1e-6, ms: 1e-3, s: 1, m: 60, h: 3600, d: 86400};
+    const text = value.trim().toLowerCase();
+    const tokens = text.match(/(\d+(?:\.\d+)?|\.\d+)(ns|us|µs|ms|s|m|h|d)/g);
+    if (!tokens || tokens.join('') !== text) return null;
     return tokens.reduce((total, token) => {
-      const match = token.match(/(\d+(?:\.\d+)?|\.\d+)(ns|us|µs|ms|s|m|h)/);
+      const match = token.match(/(\d+(?:\.\d+)?|\.\d+)(ns|us|µs|ms|s|m|h|d)/);
       return total + Number(match[1]) * units[match[2]];
     }, 0);
+  }
+
+  function formatDuration(value) {
+    if (value === 'permanent') return 'До ручного снятия';
+    const seconds = durationSeconds(value);
+    if (seconds === null) return value || '';
+    let remaining = Math.ceil(seconds);
+    const units = [[86400,'d'],[3600,'h'],[60,'m'],[1,'s']];
+    const result = [];
+    for (const [size, suffix] of units) {
+      const amount = Math.floor(remaining / size);
+      if (amount) result.push(amount + suffix);
+      remaining %= size;
+    }
+    return result.join('') || '0s';
   }
 
   function validateIPSetDuration(value, control) {
@@ -547,12 +574,13 @@ function initRules(samples, sourceList) {
     const visibleRepeatMax = get('repeat-max-duration').value === 'custom' ? get('repeat-max-custom').value.trim() : get('repeat-max-duration').value;
     rule.repeatBlockMaxDuration = durationDirty.repeat || !original ? visibleRepeatMax : (original.repeatBlockMaxDuration || '');
     if (rule.repeatBlockMultiplier === 1) rule.repeatBlockMaxDuration = '';
-    if (rule.blockDuration && rule.blockDuration !== 'permanent' && !/^(?=.*\d)(?:\d+(?:ns|us|µs|ms|s|m|h))+$/i.test(rule.blockDuration)) {
-      get('block-duration-custom').setCustomValidity('Укажите длительность, например 90s, 15m или 2h30m.');
+    const durationPattern = /^(?=.*\d)(?:(?:\d+(?:\.\d+)?|\.\d+)(?:ns|us|µs|ms|s|m|h|d))+$/i;
+    if (rule.blockDuration && rule.blockDuration !== 'permanent' && !durationPattern.test(rule.blockDuration)) {
+      get('block-duration-custom').setCustomValidity('Укажите длительность, например 90s, 15m, 2h30m или 1.5d.');
     }
     validateIPSetDuration(rule.blockDuration, get('block-duration-custom'));
-    if (rule.repeatBlockMultiplier > 1 && (!/^(?=.*\d)(?:\d+(?:ns|us|µs|ms|s|m|h))+$/i.test(rule.repeatBlockMaxDuration) || rule.repeatBlockMaxDuration === 'permanent')) {
-      get('repeat-max-custom').setCustomValidity('Укажите положительный максимальный срок, например 2h или 24h.');
+    if (rule.repeatBlockMultiplier > 1 && (!durationPattern.test(rule.repeatBlockMaxDuration) || rule.repeatBlockMaxDuration === 'permanent')) {
+      get('repeat-max-custom').setCustomValidity('Укажите положительный максимальный срок, например 2h, 24h или 1.5d.');
     }
     if (rule.repeatBlockMultiplier > 1) validateIPSetDuration(rule.repeatBlockMaxDuration, get('repeat-max-custom'));
     rule.captchaTTL = durationDirty.ttl || !original ? get('captcha-ttl').value : (original.captchaTTL || configState.config.soft_block?.cookie_ttl || '');

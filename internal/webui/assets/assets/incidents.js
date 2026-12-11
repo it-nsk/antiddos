@@ -33,7 +33,7 @@ function initIncidents({snapshot, rules, frames}, incidents) {
     }
     for (const row of pager.rows(rows)) {
       const tr = list.insertRow();
-      const start = range.format(row.start).replace(' ', ', ') + ' ' + range.timeZone();
+      const start = range.display(row.start);
       const avg = row.blocked ? (row.delay / row.blocked / 1000).toLocaleString('ru-RU', {maximumFractionDigits: 2}) + ' с' : '—';
       for (const value of [start, row.rule.name, row.hits]) tr.insertCell().textContent = value;
       const addresses = document.createElement('div');

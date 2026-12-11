@@ -1,6 +1,6 @@
-function createSeriesChart(get, lines, frames, range, quantity, {rateUnit = '', axisUnit = rateUnit, field = 'counts', factor = 1, totalUnit = ''} = {}) {
+function createSeriesChart(get, lines, frames, range, quantity, {rateUnit = '', axisUnit = rateUnit, field = 'counts', factor = 1, totalUnit = '', rateFormatter, totalFormatter} = {}) {
   const perSecond = Boolean(rateUnit);
-  const minute = 60000, day = 1440 * minute;
+  const minute = 60000;
   const rateFormat = new Intl.NumberFormat('ru-RU', {maximumSignificantDigits: 3});
   const hidden = new Set();
   const labels = lines.map(line => {
@@ -30,7 +30,6 @@ function createSeriesChart(get, lines, frames, range, quantity, {rateUnit = '', 
     unit.textContent = axisUnit;
     host.append(unit);
   }
-  const clock = time => range.format(time).slice(11, 16);
   let chart;
   let selectionStart = null;
   let selectionCurrent = null;
@@ -61,11 +60,6 @@ function createSeriesChart(get, lines, frames, range, quantity, {rateUnit = '', 
   let pointBucket = minute;
   let pointFirst = 0;
   let pointFinish = 0;
-  const pointDate = time => {
-    const text = range.format(time);
-    const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}:\d{2})/.exec(text);
-    return match ? `${match[3]}.${match[2]} ${match[4]}` : text;
-  };
   const pointDuration = duration => {
     const totalSeconds = Math.max(0, Math.round(duration / 1000));
     if (totalSeconds < 60) return totalSeconds + ' с';
@@ -82,7 +76,7 @@ function createSeriesChart(get, lines, frames, range, quantity, {rateUnit = '', 
   function renderAxis(start, finish) {
     get('axis').replaceChildren(...[start, (start + finish) / 2, finish].map(t => {
       const span = document.createElement('span');
-      span.textContent = (finish - start >= day ? range.format(t).slice(5,10) + ' ' : '') + clock(t) + ' ' + range.timeZone();
+      span.textContent = range.display(t);
       return span;
     }));
   }
@@ -92,11 +86,11 @@ function createSeriesChart(get, lines, frames, range, quantity, {rateUnit = '', 
     if (tip.hidden) return;
     const pointStart = Math.max(pointFirst + idx * pointBucket, range.current()[0]);
     const pointEnd = Math.min(pointFinish, pointFirst + (idx + 1) * pointBucket);
-    heading.textContent = pointDate(pointStart) + ' ' + range.timeZone() + ' · шаг ' + pointDuration(pointEnd - pointStart);
+    heading.textContent = range.display(pointStart) + ' · шаг ' + pointDuration(pointEnd - pointStart);
     readings.forEach(({row, value}, i) => {
       row.hidden = hidden.has(lines[i]);
       const reading = plot.data[i + 1][idx];
-      value.textContent = perSecond ? 'Среднее: ' + rateFormat.format(reading) + ' ' + rateUnit : 'Итого: ' + reading;
+      value.textContent = perSecond ? 'Среднее: ' + (rateFormatter ? rateFormatter(reading) : rateFormat.format(reading) + ' ' + rateUnit) : 'Итого: ' + reading;
     });
     const x = plot.over.offsetLeft + plot.valToPos(plot.data[0][idx], 'x');
     const y = plot.over.offsetTop + top;
@@ -135,7 +129,7 @@ function createSeriesChart(get, lines, frames, range, quantity, {rateUnit = '', 
       labels[i].eye.className = active ? 'bi bi-eye' : 'bi bi-eye-slash';
       labels[i].button.setAttribute('aria-pressed', String(active));
       labels[i].button.setAttribute('aria-label', (active ? 'Скрыть ' : 'Показать ') + line.name);
-      labels[i].count.textContent = totalUnit ? rateFormat.format(sum * factor) + ' ' + totalUnit : sum;
+      labels[i].count.textContent = totalFormatter ? totalFormatter(sum) : totalUnit ? rateFormat.format(sum * factor) + ' ' + totalUnit : sum;
       if (active) {
         total += sum;
         peak = Math.max(peak, ...series[i]);
@@ -150,7 +144,7 @@ function createSeriesChart(get, lines, frames, range, quantity, {rateUnit = '', 
           points: {size: 9, width: 0, fill: (_, i) => lines[i - 1].color}
         },
         scales: {x: {time: false, range: (u, a, b) => [a, b]}, y: {range: (u, a, b) => [0, b || 1]}},
-        axes: [{show: false}, {size: perSecond ? 44 : 26, stroke: '#858d96', ticks: {show: false}, grid: {stroke: 'rgba(128,140,150,.22)', width: 1}, ...(perSecond ? {} : {incrs: [1,2,5,10,20,50,100,200,500,1000,5000,10000]})}],
+        axes: [{show: false}, {size: perSecond ? 64 : 26, stroke: '#858d96', ticks: {show: false}, grid: {stroke: 'rgba(128,140,150,.22)', width: 1}, ...(rateFormatter ? {values: (_, ticks) => ticks.map(rateFormatter)} : {}), ...(perSecond ? {} : {incrs: [1,2,5,10,20,50,100,200,500,1000,5000,10000]})}],
         hooks: {setCursor: [showValues]},
         series: [{}, ...lines.map(line => ({
           label: line.name, stroke: line.color, width: 2,
@@ -224,8 +218,9 @@ function createSeriesChart(get, lines, frames, range, quantity, {rateUnit = '', 
       chart.setScale('x', max > min ? {min, max} : {min: start, max: finish});
       chart.setScale('y', {min: 0, max: peak || 1});
     });
-    if (get('total')) get('total').textContent = total;
-    host.setAttribute('aria-label', quantity + ' за выбранный период: ' + (totalUnit ? rateFormat.format(total * factor) + ' ' + totalUnit : total));
+    const formattedTotal = totalFormatter ? totalFormatter(total) : totalUnit ? rateFormat.format(total * factor) + ' ' + totalUnit : total;
+    if (get('total')) get('total').textContent = formattedTotal;
+    host.setAttribute('aria-label', quantity + ' за выбранный период: ' + formattedTotal);
     renderAxis(zoom && zoom.max > zoom.min ? Math.max(start, zoom.min) : start, zoom && zoom.max > zoom.min ? Math.min(finish, zoom.max) : finish);
   }
 

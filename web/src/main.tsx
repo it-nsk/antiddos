@@ -20,10 +20,11 @@ import type {
   HistoryPreview,
 } from "./api";
 import { Chart } from "./Chart";
+import { formatDateTime, formatDuration } from "./date";
 import "./style.css";
 import "./detections.css";
 const fmt = new Intl.NumberFormat("ru", { maximumFractionDigits: 2 });
-const dt = (n: number) => new Date(n * 1000).toLocaleString("ru");
+const dt = (n: number) => formatDateTime(new Date(n * 1000));
 const local = (n: number) => {
   const d = new Date(n * 1000);
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000)
@@ -230,11 +231,11 @@ function CaptchaRuleHelp() {
           Найдите ID сайта в <code>/etc/logban/config.json</code>, в разделе{" "}
           <code>soft_block.sites</code>. В интерфейсе это блок{" "}
           <strong>Soft-block</strong> на странице правил. Например:
-          <pre className="mt-2 mb-0"><code>{'"soft_block": {
+          <pre className="mt-2 mb-0"><code>{`"soft_block": {
   "sites": {
     "site": { "hosts": ["example.com"], "log_sources": ["web"] }
   }
-}'}</code></pre>
+}`}</code></pre>
           Здесь ID сайта — <code>site</code>.
         </li>
         <li>
@@ -1379,7 +1380,7 @@ function HistoryJobs({
             ) : jobs.length ? (
               jobs.map((job) => (
                 <tr key={job.id}>
-                  <td>{new Date(job.created_at).toLocaleString("ru")}</td>
+                  <td>{formatDateTime(job.created_at)}</td>
                   <td>
                     {job.request.source_id}
                     <br />
@@ -1588,11 +1589,11 @@ function HistoryJobsV2({
           Найдено {preview.files.length} файлов; событий: {preview.parsed};
           observed range:{" "}
           {preview.first_event
-            ? new Date(preview.first_event).toLocaleString("ru")
+            ? formatDateTime(preview.first_event)
             : "—"}{" "}
           —{" "}
           {preview.last_event
-            ? new Date(preview.last_event).toLocaleString("ru")
+            ? formatDateTime(preview.last_event)
             : "—"}
           ; распаковка: {fmt.format(preview.expanded_bytes / 1048576)} MiB;
           оценка места: {fmt.format(preview.estimated_bytes / 1073741824)} GiB +
@@ -1634,7 +1635,7 @@ function HistoryJobsV2({
             {jobs?.length ? (
               jobs.map((job) => (
                 <tr key={job.id}>
-                  <td>{new Date(job.created_at).toLocaleString("ru")}</td>
+                  <td>{formatDateTime(job.created_at)}</td>
                   <td>{job.request.source_id}</td>
                   <td>
                     {job.state}
@@ -1948,8 +1949,8 @@ function SoftBlockPanel({ rows }: { rows: SoftBlock[] | null }) {
                     <td>{row.site_id}</td>
                     <td>{row.source_id}</td>
                     <td>{row.rule_id}</td>
-                    <td>{new Date(row.created_at).toLocaleString("ru")}</td>
-                    <td>{new Date(row.expires_at).toLocaleString("ru")}</td>
+                    <td>{formatDateTime(row.created_at)}</td>
+                    <td>{formatDateTime(row.expires_at)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -2074,7 +2075,7 @@ function DetectionTable({ rows }: { rows: Detection[] }) {
             const reason = detectionReason(d);
             return (
               <tr key={d.id}>
-                <td>{new Date(d.event_time).toLocaleString("ru")}</td>
+                <td>{formatDateTime(d.event_time)}</td>
                 <td>{d.source_id || "источник не сохранён"}</td>
                 <td>{d.rule}</td>
                 <td className="detection-reason" title={reason}>
@@ -2100,7 +2101,7 @@ function DetectionTable({ rows }: { rows: Detection[] }) {
                 <td className="long" title={d.user_agent}>
                   {d.user_agent || "—"}
                 </td>
-                <td>{new Date(d.recorded_at).toLocaleString("ru")}</td>
+                <td>{formatDateTime(new Date(d.recorded_at * 1000))}</td>
               </tr>
             );
           })}
@@ -3015,6 +3016,11 @@ function Whitelist({
           .map((r) => {
             const type = types[r.id] ?? r.type ?? "rate";
             const isOpen = !!openRules[r.id];
+            const action = effectiveAction(r);
+            const supportsBlockSettings = action === "nftables" || action === "iptables" || action === "custom" || action.startsWith("custom:");
+            const blockSettings = supportsBlockSettings
+              ? `Срок: ${formatDuration(r.block_duration || doc.block_duration || "") || "по умолчанию"}${(r.repeat_block_multiplier || 1) > 1 ? ` · Повтор ×${r.repeat_block_multiplier}, макс. ${formatDuration(r.repeat_block_max_duration || "")}` : ""}`
+              : "";
             const summary =
               type === "signature"
                 ? "Одно совпадение"
@@ -3049,7 +3055,8 @@ function Whitelist({
                           {enabled[r.id] === false ? "Выключено" : "Включено"}
                         </span>
                         <span>{ruleSources[r.id] ?? r.log_source}</span>
-                        <span>{actionLabel(effectiveAction(r))}</span>
+                        <span>{actionLabel(action)}</span>
+                        {blockSettings && <span>{blockSettings}</span>}
                         <span>{summary}</span>
                       </span>
                     </span>
