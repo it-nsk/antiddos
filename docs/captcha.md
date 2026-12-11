@@ -83,7 +83,7 @@ includes, проверьте `nginx -t` и примените изменения
 установите компоненты, не разрешая установщику менять активный Nginx:
 
 ```sh
-sudo bash /tmp/logban-install.sh --web --soft-block --skip-nginx-setup
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/it-nsk/logban/dev/scripts/bootstrap.sh)" logban-install --web --soft-block --skip-captcha-nginx-setup
 ```
 
 Откройте `/etc/logban/config.json` и добавьте необходимые параметры в

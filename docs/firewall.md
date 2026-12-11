@@ -5,7 +5,7 @@
 На сервере, установленном по [Quick Start](../README.md#быстрый-старт) с `--web`, backend
 `nftables` и необходимые systemd capabilities готовит установщик LogBan.
 Дополнительная ручная настройка прав службы не требуется. Флаг
-`--skip-nginx-setup` пропускает подключение CAPTCHA к Nginx и не отключает
+`--skip-captcha-nginx-setup` пропускает подключение CAPTCHA к Nginx и не отключает
 firewall.
 
 Установка запускает правила в `dry_run`. Реальные блокировки начнутся только

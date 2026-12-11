@@ -28,19 +28,17 @@ readonly state_dir="/var/lib/logban"
 readonly web_state_dir="/var/lib/logban-web"
 readonly web_users_db="/var/lib/logban-web/users.sqlite"
 readonly github_repository="it-nsk/logban"
+readonly release_tag_pattern='^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'
 
 log_file_override=""
 ssh_log_file=""
 release_version="latest"
 start_service=1
-skip_nginx_setup=0
+skip_captcha_nginx_setup=0
 install_web=0
 install_soft_block=0
 auto_captcha=0
 captcha_prepared=0
-# Keep CAPTCHA Nginx editing disabled while the manual integration workflow is
-# being reviewed. The provisioner and helper are still installed below so the
-# feature can be re-enabled without restoring or redesigning the code.
 auto_nginx_captcha=0
 disable_soft_block=0
 confirm_nginx_detached=0
@@ -65,10 +63,11 @@ Install a verified release or a locally built checkout as systemd services.
 Options:
   --log-file PATH  Use a single Nginx combined log instead of first-install detection
   --ssh-log-file PATH  Use this SSH syslog file on first install
-  --version TAG    Install a specific release, for example v0.1.0
+  --version TAG    Install this release instead of the latest published release
   --no-start       Install files without enabling or starting the service
-  --skip-nginx-setup  Install CAPTCHA components without applying Nginx configuration
-  --web            Install the localhost web UI and create the initial admin
+  --skip-captcha-nginx-setup  Skip automatic CAPTCHA integration with Nginx (default)
+  --setup-captcha-nginx    Try to configure CAPTCHA on a supported Nginx site
+  --web            Install the web management panel and create the initial admin on first install
   --registration-preview  Preview registration without installing or sending data
   --soft-block     Install the checker explicitly (also included by supported Quick Start installs)
   --disable-soft-block  Stop and remove the challenge checker unit
@@ -611,8 +610,12 @@ while (($# > 0)); do
             start_service=0
             shift
             ;;
-        --skip-nginx-setup)
-            skip_nginx_setup=1
+        --skip-captcha-nginx-setup|--skip-nginx-setup)
+            skip_captcha_nginx_setup=1
+            shift
+            ;;
+        --setup-captcha-nginx)
+            auto_nginx_captcha=1
             shift
             ;;
         -h|--help)
@@ -632,6 +635,11 @@ fi
 
 ((EUID == 0)) || fail "run this script through sudo"
 
+if ((auto_nginx_captcha)); then
+    ((!skip_captcha_nginx_setup)) || fail "--setup-captcha-nginx and --skip-captcha-nginx-setup cannot be used together"
+    ((start_service)) || fail "--setup-captcha-nginx cannot be used with --no-start"
+    install_soft_block=1
+fi
 if ((install_soft_block && disable_soft_block)); then
     fail "--soft-block and --disable-soft-block cannot be used together"
 fi
@@ -680,7 +688,7 @@ if [[ -n "$ssh_log_file" ]]; then
     [[ ! -e "$config_path" && ! -L "$config_path" && ! -e "$legacy_config_path" && ! -L "$legacy_config_path" ]] || fail "--ssh-log-file applies only to first install; add the source in the panel or edit ${config_path}"
 fi
 if [[ "$release_version" != "latest" ]]; then
-    [[ "$release_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || \
+    [[ "$release_version" =~ $release_tag_pattern ]] || \
         fail "--version must look like v0.1.0"
 fi
 
@@ -741,12 +749,6 @@ esac
 
 asset="logban-linux-${release_arch}.tar.gz"
 checksum_asset="${asset}.sha256"
-if [[ "$release_version" == "latest" ]]; then
-    release_url="https://github.com/${github_repository}/releases/latest/download"
-else
-    release_url="https://github.com/${github_repository}/releases/download/${release_version}"
-fi
-
 if ((use_local_build)); then
     echo "[1/7] Using the local build from ${checkout_dir}"
     [[ -x "${checkout_dir}/logban" ]] || fail "local binary is missing; build it first with go build -o logban ./cmd/logban"
@@ -772,6 +774,16 @@ if ((use_local_build)); then
         done
     fi
 else
+    release_root="https://github.com/${github_repository}/releases"
+    if [[ "$release_version" == "latest" ]]; then
+        release_page="$(curl --fail --location --silent --show-error --head \
+            --output /dev/null --write-out '%{url_effective}' "${release_root}/latest")" ||
+            fail "could not resolve the latest GitHub release"
+        release_version="${release_page#"$release_root/tag/"}"
+        [[ "$release_page" == "$release_root/tag/"* && "$release_version" =~ $release_tag_pattern ]] ||
+            fail "GitHub did not return a valid release tag"
+    fi
+    release_url="${release_root}/download/${release_version}"
     echo "[1/7] Downloading logban ${release_version} for linux/${release_arch}"
     curl --fail --location --silent --show-error \
         "${release_url}/${asset}" \
@@ -1024,7 +1036,7 @@ if [[ ! -s "$config_path" ]]; then
     fail "${config_path} is empty; refusing to start with a broken preserved configuration. Restore it from a backup, then rerun the installer"
 fi
 
-if ((auto_nginx_captcha && auto_captcha && !skip_nginx_setup)) && [[ -f "${build_dir}/discover-nginx-domains.py" ]] &&
+if ((auto_nginx_captcha && auto_captcha)) && [[ -f "${build_dir}/discover-nginx-domains.py" ]] &&
     command -v nginx >/dev/null && systemctl is-active --quiet nginx.service; then
     provisioner="${build_dir}/discover-nginx-domains.py"
     if grep -Fq -- '--provision-captcha' "$provisioner"; then
@@ -1043,7 +1055,8 @@ if ((install_soft_block)) && [[ -f "${build_dir}/discover-nginx-domains.py" ]]; 
     install -o root -g root -m 0644 "${build_dir}/discover-nginx-domains.py" /usr/local/libexec/logban/nginx-setup.py
 fi
 
-if ((auto_nginx_captcha && install_soft_block && start_service && !captcha_prepared && !skip_nginx_setup)) && [[ -f "${build_dir}/discover-nginx-domains.py" ]] &&
+nginx_captcha_configured="$captcha_prepared"
+if ((auto_nginx_captcha && !captcha_prepared)) && [[ -f "${build_dir}/discover-nginx-domains.py" ]] &&
     command -v nginx >/dev/null && systemctl is-active --quiet nginx.service &&
     python3 - "$config_path" <<'PYTHON'
 import json, sys
@@ -1057,9 +1070,13 @@ then
     if python3 "${build_dir}/discover-nginx-domains.py" --connect-all \
         --logban-config "$config_path" --apply; then
         systemctl reload nginx.service
+        nginx_captcha_configured=1
     else
         echo "      CAPTCHA sites remain configured but Nginx connection was not applied; inspect the installer output." >&2
     fi
+fi
+if ((auto_nginx_captcha && !nginx_captcha_configured)); then
+    echo "      CAPTCHA Nginx integration needs manual setup. See docs/captcha.md." >&2
 fi
 
 if ((install_web)); then
