@@ -74,6 +74,12 @@ type Dashboard struct {
 	NextBefore     int64                `json:"next_before"`
 }
 
+// DetectionPage contains one bounded page of detections for the dashboard journal.
+type DetectionPage struct {
+	Detections []DashboardDetection `json:"detections"`
+	NextBefore int64                `json:"next_before"`
+}
+
 type SourceTraffic struct {
 	SourceID string         `json:"source_id"`
 	Points   []TrafficPoint `json:"points"`

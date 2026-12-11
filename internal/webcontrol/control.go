@@ -182,6 +182,28 @@ func (s *Service) handler() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, data)
 	})
+	mux.HandleFunc("GET /v1/dashboard/detections", func(w http.ResponseWriter, r *http.Request) {
+		from, err1 := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
+		to, err2 := strconv.ParseInt(r.URL.Query().Get("to"), 10, 64)
+		before, err3 := strconv.ParseInt(defaultValue(r.URL.Query().Get("before"), "0"), 10, 64)
+		limit, err4 := strconv.Atoi(defaultValue(r.URL.Query().Get("limit"), "100"))
+		if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
+			writeError(w, http.StatusBadRequest, fmt.Errorf("invalid detection page query"))
+			return
+		}
+		if from < 0 || to <= from || before < 0 || limit < 1 || limit > 1000 {
+			writeError(w, http.StatusBadRequest, fmt.Errorf("invalid detection page range, cursor, or limit"))
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		page, err := s.Stats.DetectionPage(ctx, time.Unix(from, 0), time.Unix(to, 0), before, limit)
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, page)
+	})
 	mux.HandleFunc("POST /v1/blocks/reconcile", func(w http.ResponseWriter, r *http.Request) {
 		if s.Reconcile == nil {
 			writeError(w, http.StatusServiceUnavailable, fmt.Errorf("firewall reconciliation unavailable"))
@@ -371,6 +393,13 @@ func (c *Client) request(ctx context.Context, method, path string, input, output
 func (c *Client) Dashboard(ctx context.Context, from, to time.Time, before int64, limit int) (storage.Dashboard, error) {
 	path := fmt.Sprintf("/v1/dashboard?from=%d&to=%d&before=%d&limit=%d", from.Unix(), to.Unix(), before, limit)
 	var result storage.Dashboard
+	err := c.request(ctx, http.MethodGet, path, nil, &result)
+	return result, err
+}
+
+func (c *Client) DetectionPage(ctx context.Context, from, to time.Time, before int64, limit int) (storage.DetectionPage, error) {
+	path := fmt.Sprintf("/v1/dashboard/detections?from=%d&to=%d&before=%d&limit=%d", from.Unix(), to.Unix(), before, limit)
+	var result storage.DetectionPage
 	err := c.request(ctx, http.MethodGet, path, nil, &result)
 	return result, err
 }

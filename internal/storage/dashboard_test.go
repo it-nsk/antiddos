@@ -61,6 +61,21 @@ func TestDashboardRangeAggregationPagination(t *testing.T) {
 	if len(next.Detections) != 2 || next.NextBefore != 0 || next.Detections[0].ID >= d.NextBefore {
 		t.Fatal("pagination")
 	}
+	page, err := reader.DetectionPage(ctx, base, base.Add(time.Hour), 0, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Detections) != 2 || page.NextBefore != page.Detections[1].ID || page.Detections[0].ID <= page.Detections[1].ID {
+		t.Fatalf("wrong detection page: %+v", page)
+	}
+	cursor := page.NextBefore
+	page, err = reader.DetectionPage(ctx, base, base.Add(time.Hour), cursor, 2)
+	if err != nil || len(page.Detections) != 2 || page.NextBefore != 0 || page.Detections[0].ID >= cursor {
+		t.Fatalf("wrong next detection page: page=%+v err=%v", page, err)
+	}
+	if _, err := reader.DetectionPage(ctx, base, base.Add(time.Hour), -1, 2); err == nil {
+		t.Fatal("negative cursor accepted")
+	}
 	empty, err := reader.Dashboard(ctx, base.Add(time.Hour), base.Add(2*time.Hour), 0, 100)
 	if err != nil {
 		t.Fatal(err)

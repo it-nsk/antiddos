@@ -156,6 +156,44 @@ func queryBlockHistory(ctx context.Context, db rowsQuerier, limit int) ([]BlockH
 	return result, rows.Err()
 }
 
+// DetectionPage returns one bounded page for the dashboard journal without running
+// traffic, rule, block, or count aggregations.
+func (r *Reader) DetectionPage(ctx context.Context, from, to time.Time, before int64, limit int) (DetectionPage, error) {
+	page := DetectionPage{Detections: []DashboardDetection{}}
+	if from.UnixNano() < 0 || !to.After(from) || before < 0 || limit < 1 || limit > 1000 {
+		return page, fmt.Errorf("invalid detection page range, cursor, or limit")
+	}
+	query := `SELECT id,log_source,event_time_text,recorded_at_unix_ms,rule_id,grouping_id,group_values_json,trigger_ip,trigger_user_agent,method,path,raw_query,protocol,raw_event,reason,status,request_count,window_millis,threshold
+		FROM detections WHERE event_time_unix_ns>=? AND event_time_unix_ns<?`
+	args := []any{from.UnixNano(), to.UnixNano()}
+	if before > 0 {
+		query += ` AND id<?`
+		args = append(args, before)
+	}
+	query += ` ORDER BY id DESC LIMIT ?`
+	args = append(args, limit+1)
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return page, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d DashboardDetection
+		if err := rows.Scan(&d.ID, &d.SourceID, &d.EventTime, &d.RecordedAt, &d.Rule, &d.GroupBy, &d.Group, &d.IP, &d.UserAgent, &d.Method, &d.Path, &d.RawQuery, &d.Protocol, &d.RawEvent, &d.Reason, &d.Status, &d.Count, &d.WindowMS, &d.Threshold); err != nil {
+			return page, err
+		}
+		page.Detections = append(page.Detections, d)
+	}
+	if err := rows.Err(); err != nil {
+		return page, err
+	}
+	if len(page.Detections) > limit {
+		page.Detections = page.Detections[:limit]
+		page.NextBefore = page.Detections[limit-1].ID
+	}
+	return page, nil
+}
+
 func (r *Reader) Detections(ctx context.Context, limit int) ([]DetectionRow, error) {
 	if limit < 1 || limit > 1000 {
 		return nil, fmt.Errorf("limit must be between 1 and 1000")

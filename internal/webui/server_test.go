@@ -35,6 +35,9 @@ func configserviceStringSlice(values ...string) *[]string { return &values }
 func (b *testBackend) Dashboard(ctx context.Context, from, to time.Time, before int64, limit int) (storage.Dashboard, error) {
 	return b.stats.Dashboard(ctx, from, to, before, limit)
 }
+func (b *testBackend) DetectionPage(ctx context.Context, from, to time.Time, before int64, limit int) (storage.DetectionPage, error) {
+	return b.stats.DetectionPage(ctx, from, to, before, limit)
+}
 func (b *testBackend) ChallengeStatus(context.Context) (challengeadmin.Status, error) {
 	return challengeadmin.Status{Health: "ready", MetricsHealth: "ready"}, nil
 }
@@ -191,11 +194,17 @@ func TestWebAuthenticationRolesAndWhitelist(t *testing.T) {
 	if w := request(s, "GET", "/api/dashboard", "", nil, "", ""); w.Code != 401 {
 		t.Fatal(w.Code)
 	}
+	if w := request(s, "GET", "/api/dashboard/detections", "", nil, "", ""); w.Code != 401 {
+		t.Fatal("detection page should require authentication", w.Code)
+	}
 	viewer, vs := loginAs(t, s, "viewer")
-	for _, path := range []string{"/api/session", "/api/dashboard", "/api/config"} {
+	for _, path := range []string{"/api/session", "/api/dashboard", "/api/dashboard/detections?from=1700000000&to=1700003600", "/api/config"} {
 		if w := request(s, "GET", path, "", viewer, "", ""); w.Code != 200 {
 			t.Fatal(path, w.Code, w.Body.String())
 		}
+	}
+	if w := request(s, "GET", "/api/dashboard/detections?from=nope&to=1700003600", "", viewer, "", ""); w.Code != 400 {
+		t.Fatal("invalid detection range should be rejected", w.Code)
 	}
 	if w := request(s, "GET", "/api/users", "", viewer, "", ""); w.Code != 403 {
 		t.Fatal("viewer sees users")

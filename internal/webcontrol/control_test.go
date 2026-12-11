@@ -166,6 +166,30 @@ func TestDaemonWebAPIOverUnixSocket(t *testing.T) {
 	if len(dashboard.Points) == 0 || len(dashboard.Points) > 600 || dashboard.Detections == nil || dashboard.Blocks == nil {
 		t.Fatalf("dashboard bounds: %+v", dashboard)
 	}
+	page, err := client.DetectionPage(context.Background(), now.Add(-time.Hour), now, 0, 5)
+	if err != nil || page.Detections == nil {
+		t.Fatalf("detection page=%+v error=%v", page, err)
+	}
+	for _, path := range []string{
+		"/v1/dashboard/detections?from=bad&to=100",
+		"/v1/dashboard/detections?from=100&to=100",
+		"/v1/dashboard/detections?from=100&to=200&before=-1",
+		"/v1/dashboard/detections?from=100&to=200&limit=1001",
+	} {
+		response := httptest.NewRecorder()
+		service.handler().ServeHTTP(response, httptest.NewRequest("GET", path, nil))
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("%s: status=%d", path, response.Code)
+		}
+	}
+	canceled, cancelRequest := context.WithCancel(context.Background())
+	cancelRequest()
+	response := httptest.NewRecorder()
+	path := fmt.Sprintf("/v1/dashboard/detections?from=%d&to=%d", now.Add(-time.Hour).Unix(), now.Unix())
+	service.handler().ServeHTTP(response, httptest.NewRequest("GET", path, nil).WithContext(canceled))
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("storage failure status=%d", response.Code)
+	}
 	decisions, err := client.SoftBlocks(context.Background(), 10)
 	if err != nil || decisions == nil || len(decisions) != 0 {
 		t.Fatalf("soft blocks=%+v error=%v", decisions, err)

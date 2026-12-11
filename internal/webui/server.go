@@ -77,6 +77,7 @@ type Options struct {
 
 type Backend interface {
 	Dashboard(context.Context, time.Time, time.Time, int64, int) (storage.Dashboard, error)
+	DetectionPage(context.Context, time.Time, time.Time, int64, int) (storage.DetectionPage, error)
 	Config(context.Context) (webcontrol.ConfigState, error)
 	SaveRules(context.Context, configservice.Update) (webcontrol.ConfigState, error)
 	ChallengeStatus(context.Context) (challengeadmin.Status, error)
@@ -138,6 +139,7 @@ func New(o Options, auth *webauth.Store, backend Backend, logger *slog.Logger) (
 	mux.HandleFunc("GET /api/session", s.protected(false, func(w http.ResponseWriter, r *http.Request, v webauth.Session) { writeJSON(w, 200, v) }))
 	mux.HandleFunc("POST /api/logout", s.protected(false, s.logout))
 	mux.HandleFunc("GET /api/dashboard", s.protected(false, s.dashboard))
+	mux.HandleFunc("GET /api/dashboard/detections", s.protected(false, s.dashboardDetections))
 	mux.HandleFunc("POST /api/blocks/reconcile", s.protected(true, s.reconcileBlocks))
 	mux.HandleFunc("POST /api/blocks/unblock", s.protected(true, s.unblock))
 	mux.HandleFunc("POST /api/blocks", s.protected(true, s.manualBlock))
@@ -605,6 +607,35 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request, v webauth.Ses
 		return
 	}
 	writeJSON(w, 200, data)
+}
+
+func (s *Server) dashboardDetections(w http.ResponseWriter, r *http.Request, _ webauth.Session) {
+	now := time.Now().Unix()
+	from, to, before := int64(-1), int64(-1), int64(0)
+	for key, dst := range map[string]*int64{"from": &from, "to": &to, "before": &before} {
+		if value := r.URL.Query().Get(key); value != "" {
+			n, err := strconv.ParseInt(value, 10, 64)
+			if err != nil {
+				fail(w, 400, "Invalid time range or cursor")
+				return
+			}
+			*dst = n
+		}
+	}
+	if from < 0 || to <= from || to > now+60 || before < 0 {
+		fail(w, 400, "Select an ordered past period")
+		return
+	}
+	from = from / 15 * 15
+	to = (to + 14) / 15 * 15
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	page, err := s.backend.DetectionPage(ctx, time.Unix(from, 0), time.Unix(to, 0), before, 100)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
 }
 
 func (s *Server) reconcileBlocks(w http.ResponseWriter, r *http.Request, _ webauth.Session) {

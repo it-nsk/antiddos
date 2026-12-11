@@ -28,7 +28,7 @@ async function loadPanel() {
       // range (including a week) must continue receiving new records.
       const journalPages = 4;
       for(let page=0;cursor && page<journalPages;page++) {
-        const next = await requestAPI('dashboard?'+query+'&before='+cursor);
+        const next = await requestAPI('dashboard/detections?'+query+'&before='+cursor);
         if(seq !== sequence) return;
         detections.push(...(next.detections || []));
         if(cursor === next.next_before) break;
