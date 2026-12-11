@@ -18,13 +18,13 @@ LogBan анализирует журналы Nginx и других источн�
 Выполните на сервере:
 
 ```shell
-sh -c "$(curl -fsSL https://raw.githubusercontent.com/it-nsk/logban/dev/scripts/bootstrap.sh)" logban-install --web
+sh -c "$(curl -fsSL https://github.com/it-nsk/logban/releases/latest/download/bootstrap.sh)" logban-install --web
 ```
 
 Та же установка через `wget`:
 
 ```shell
-sh -c "$(wget -qO- https://raw.githubusercontent.com/it-nsk/logban/dev/scripts/bootstrap.sh)" logban-install --web
+sh -c "$(wget -qO- https://github.com/it-nsk/logban/releases/latest/download/bootstrap.sh)" logban-install --web
 ```
 
 Нужна конкретная версия? Добавьте `--version v0.8.28` в конец команды.
@@ -38,13 +38,13 @@ sh -c "$(wget -qO- https://raw.githubusercontent.com/it-nsk/logban/dev/scripts/b
 и для него выпущен TLS-сертификат, выполните на сервере:
 
 ```shell
-sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/it-nsk/logban/dev/scripts/setup-web-https.sh)"
+sudo bash -c "$(curl -fsSL https://github.com/it-nsk/logban/releases/latest/download/setup-web-https.sh)"
 ```
 
 Или через `wget`:
 
 ```shell
-sudo bash -c "$(wget -qO- https://raw.githubusercontent.com/it-nsk/logban/dev/scripts/setup-web-https.sh)"
+sudo bash -c "$(wget -qO- https://github.com/it-nsk/logban/releases/latest/download/setup-web-https.sh)"
 ```
 
 Скрипт предложит домен и порт `17002`. Нажмите Enter, чтобы принять

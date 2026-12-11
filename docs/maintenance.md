@@ -16,7 +16,7 @@
 Чтобы установить веб-панель и попробовать подключить CAPTCHA к Nginx:
 
 ```sh
-sh -c "$(curl -fsSL https://raw.githubusercontent.com/it-nsk/logban/dev/scripts/bootstrap.sh)" logban-install --web --setup-captcha-nginx
+sh -c "$(curl -fsSL https://github.com/it-nsk/logban/releases/latest/download/bootstrap.sh)" logban-install --web --setup-captcha-nginx
 ```
 
 Для регистрации можно принять предложенный домен нажатием Enter или ввести
@@ -36,7 +36,7 @@ sudo cp -a /etc/antiddos /etc/antiddos.before-logban
 Затем запустите обновление. Пример включает веб-панель:
 
 ```sh
-sh -c "$(curl -fsSL https://raw.githubusercontent.com/it-nsk/logban/dev/scripts/bootstrap.sh)" logban-install --web --skip-captcha-nginx-setup
+sh -c "$(curl -fsSL https://github.com/it-nsk/logban/releases/latest/download/bootstrap.sh)" logban-install --web --skip-captcha-nginx-setup
 ```
 
 Мигратор останавливает старые службы перед копированием SQLite-баз, сохраняет
@@ -97,7 +97,7 @@ sudo -u logban /usr/local/bin/logban monitor --once --limit 50
 
 ```sh
 sudo cp -a /etc/logban/config.json /etc/logban/config.json.before-update
-sh -c "$(curl -fsSL https://raw.githubusercontent.com/it-nsk/logban/dev/scripts/bootstrap.sh)" logban-install --web --skip-captcha-nginx-setup
+sh -c "$(curl -fsSL https://github.com/it-nsk/logban/releases/latest/download/bootstrap.sh)" logban-install --web --skip-captcha-nginx-setup
 ```
 
 Обычный установщик сам перезапускает `logban` и проверяет его монитором;
