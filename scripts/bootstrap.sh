@@ -26,7 +26,7 @@ if [ "$explicit_version_set" -eq 1 ]; then
         printf 'Invalid release tag for --version: %s\n' "$installer_ref" >&2
         exit 1
     fi
-elif [ "$release_tag" = '@LOGBAN_RELEASE_TAG@' ]; then
+elif [ "${release_tag#@}" != "$release_tag" ]; then
     # Keep raw/dev README commands working until they move to the release asset.
     installer_ref=dev
 else

@@ -74,6 +74,14 @@ jobs:
           set -euo pipefail
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]
           sed "s/@LOGBAN_RELEASE_TAG@/${RELEASE_TAG}/g" scripts/bootstrap.sh > dist/bootstrap.sh
+          if ! grep -Fqx "release_tag='${RELEASE_TAG}'" dist/bootstrap.sh; then
+            echo "Release bootstrap does not embed ${RELEASE_TAG}" >&2
+            exit 1
+          fi
+          if grep -Fq '@LOGBAN_RELEASE_TAG@' dist/bootstrap.sh; then
+            echo "Release bootstrap still contains the tag placeholder" >&2
+            exit 1
+          fi
           chmod 0755 dist/bootstrap.sh
           install -m 0755 scripts/setup-web-https.sh dist/setup-web-https.sh
 
