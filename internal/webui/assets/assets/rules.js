@@ -415,6 +415,7 @@ function initRules(samples, sourceList) {
     get('repeat-options').hidden = !progressive;
     get('captcha-options').hidden = action !== 'soft_block';
     if (action === 'soft_block') updateCaptchaSetup();
+    const configuredCustom = action.startsWith('custom:');
     get('custom-command-options').hidden = action !== 'custom';
     const permanent = get('block-duration').querySelector('option[value="permanent"]');
     if (permanent) permanent.disabled = action !== 'nftables';
@@ -422,14 +423,15 @@ function initRules(samples, sourceList) {
       get('block-duration').value = '';
       durationDirty.block = true;
     }
-    const command = {
+    const configured = window.logbanActions().find(item => item.id === action);
+    const command = configuredCustom ? configured?.command : ({
       // Keep these examples aligned with the compatibility names used by the
       // daemon. Existing installations retain the antiddos nftables table and
       // ipset names across the LogBan rename.
       nftables: 'nft add element inet antiddos blocked_ipv4 { <IP> timeout <срок> }',
       iptables: 'ipset add antiddos_blocked_ipv4 <IP> timeout <срок>',
       soft_block: 'CAPTCHA-проверка через Nginx; cookie TTL: ' + (get('captcha-ttl').value || '30m')
-    }[action];
+    }[action]);
     get('action-command').hidden = !command;
     get('action-command').textContent = command ? 'Будет выполнено: ' + command : '';
     const custom = get('block-duration').value === 'custom';

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/user"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/it-nsk/logban/internal/action"
@@ -141,6 +142,15 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 				for _, rule := range cfg.Engine.Rules {
 					if rule.ID == ruleID {
 						byRule[ruleID] = action.Custom{Command: rule.Command}
+						break
+					}
+				}
+			}
+			if strings.HasPrefix(actionName, "custom:") {
+				customID := strings.TrimPrefix(actionName, "custom:")
+				for _, configured := range cfg.CustomActions {
+					if configured.ID == customID {
+						byRule[ruleID] = action.Custom{Command: configured.Command}
 						break
 					}
 				}
@@ -501,7 +511,7 @@ func Run(ctx context.Context, opts RunOptions, logger *slog.Logger) (runErr erro
 				if err != nil {
 					logger.Error("persist soft-block decision", "rule", detection.RuleID, "error", err)
 				}
-			} else if actionName == config.RuleActionNFTables || actionName == config.RuleActionIPTables || actionName == config.RuleActionCustom {
+			} else if actionName == config.RuleActionNFTables || actionName == config.RuleActionIPTables || actionName == config.RuleActionCustom || strings.HasPrefix(actionName, "custom:") {
 				result, err := manager.ProcessDetection(ctx, *evaluation.Detection, time.Now(), detectionID)
 				logBlockResult(logger, result, false)
 				if err != nil {
@@ -728,7 +738,7 @@ func logDetection(logger *slog.Logger, analysisConfigID string, detection engine
 
 func hasCustomActions(cfg config.Config) bool {
 	for _, rule := range cfg.Engine.Rules {
-		if config.EffectiveRuleAction(cfg.BlockMode, rule) == config.RuleActionCustom {
+		if actionName := config.EffectiveRuleAction(cfg.BlockMode, rule); actionName == config.RuleActionCustom || strings.HasPrefix(actionName, "custom:") {
 			return true
 		}
 	}

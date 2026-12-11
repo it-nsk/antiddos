@@ -50,15 +50,16 @@ type Rule struct {
 	IgnoreIPs              []string `json:"ignore_ips"`
 }
 type Document struct {
-	Revision          string                   `json:"revision"`
-	WhitelistRevision string                   `json:"whitelist_revision"`
-	IgnoreIPs         []string                 `json:"ignore_ips"`
-	Rules             []Rule                   `json:"rules"`
-	LogSources        []config.LogSourceConfig `json:"-"`
-	Sources           []Source                 `json:"sources"`
-	BlockMode         string                   `json:"-"`
-	ManualAction      string                   `json:"manual_action"`
-	SoftBlock         json.RawMessage          `json:"soft_block,omitempty"`
+	Revision          string                      `json:"revision"`
+	WhitelistRevision string                      `json:"whitelist_revision"`
+	IgnoreIPs         []string                    `json:"ignore_ips"`
+	Rules             []Rule                      `json:"rules"`
+	LogSources        []config.LogSourceConfig    `json:"-"`
+	Sources           []Source                    `json:"sources"`
+	BlockMode         string                      `json:"-"`
+	ManualAction      string                      `json:"manual_action"`
+	SoftBlock         json.RawMessage             `json:"soft_block,omitempty"`
+	Actions           []config.CustomActionConfig `json:"actions"`
 }
 type Source struct {
 	ID        string `json:"id"`
@@ -72,14 +73,15 @@ type Update struct {
 	Rules     map[string]RuleUpdate `json:"rules"`
 	// BlockMode is retained only for source compatibility with callers. The
 	// web API no longer accepts a global mode: actions belong to rules.
-	BlockMode         *string             `json:"-"`
-	CookieTTL         *string             `json:"cookie_ttl,omitempty"`
-	ConfirmRealBlocks bool                `json:"confirm_real_blocks,omitempty"`
-	AddRules          []Rule              `json:"add_rules,omitempty"`
-	DeleteRules       []string            `json:"delete_rules,omitempty"`
-	AddSources        []Source            `json:"add_sources,omitempty"`
-	PrepareCaptcha    *CaptchaPreparation `json:"prepare_captcha,omitempty"`
-	CaptchaSubdomains *CaptchaSubdomains  `json:"captcha_subdomains,omitempty"`
+	BlockMode         *string                      `json:"-"`
+	CookieTTL         *string                      `json:"cookie_ttl,omitempty"`
+	ConfirmRealBlocks bool                         `json:"confirm_real_blocks,omitempty"`
+	AddRules          []Rule                       `json:"add_rules,omitempty"`
+	DeleteRules       []string                     `json:"delete_rules,omitempty"`
+	AddSources        []Source                     `json:"add_sources,omitempty"`
+	Actions           *[]config.CustomActionConfig `json:"actions,omitempty"`
+	PrepareCaptcha    *CaptchaPreparation          `json:"prepare_captcha,omitempty"`
+	CaptchaSubdomains *CaptchaSubdomains           `json:"captcha_subdomains,omitempty"`
 }
 type CaptchaPreparation struct {
 	Source            string `json:"source"`
@@ -112,6 +114,36 @@ type RuleUpdate struct {
 }
 
 func revision(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }
+func knownCustomAction(actions []config.CustomActionConfig, action string) bool {
+	if !strings.HasPrefix(action, "custom:") {
+		return false
+	}
+	return containsAction(actions, strings.TrimPrefix(action, "custom:"))
+}
+func containsAction(actions []config.CustomActionConfig, id string) bool {
+	for _, a := range actions {
+		if a.ID == id {
+			return true
+		}
+	}
+	return false
+}
+func validateActionNames(actions []config.CustomActionConfig) error {
+	seenID, seenName := map[string]bool{}, map[string]bool{}
+	builtinNames := map[string]bool{"наблюдение": true, "блокировка nftables": true, "блокировка iptables": true, "проверка captcha": true}
+	for _, a := range actions {
+		id, name := strings.TrimSpace(a.ID), strings.TrimSpace(a.Name)
+		if id == "" || len(id) > 64 || strings.ContainsAny(id, ":/\\\r\n\x00") {
+			return fmt.Errorf("invalid custom action id")
+		}
+		key := strings.ToLower(name)
+		if name == "" || builtinNames[key] || seenID[id] || seenName[key] {
+			return fmt.Errorf("action names must be non-empty and unique")
+		}
+		seenID[id], seenName[key] = true, true
+	}
+	return nil
+}
 func (s *Service) read() ([]byte, os.FileInfo, error) {
 	info, err := os.Lstat(s.Path)
 	if err != nil {
@@ -139,7 +171,7 @@ func document(data []byte) (Document, error) {
 	if err != nil {
 		return Document{}, err
 	}
-	d := Document{Revision: revision(data), WhitelistRevision: config.WhitelistRevision(cfg), IgnoreIPs: cfg.Engine.IgnoreIPs, Rules: []Rule{}, Sources: []Source{}, BlockMode: cfg.BlockMode, ManualAction: config.ManualBlockAction(cfg)}
+	d := Document{Revision: revision(data), WhitelistRevision: config.WhitelistRevision(cfg), IgnoreIPs: cfg.Engine.IgnoreIPs, Rules: []Rule{}, Sources: []Source{}, BlockMode: cfg.BlockMode, ManualAction: config.ManualBlockAction(cfg), Actions: cfg.CustomActions}
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return Document{}, err
@@ -250,7 +282,7 @@ func (s *Service) Save(update Update) (Document, error) {
 		}
 		if ruleUpdate.Action != nil {
 			action := *ruleUpdate.Action
-			if action != "" && action != config.RuleActionDryRun && action != config.RuleActionSoftBlock && action != config.RuleActionNFTables && action != config.RuleActionIPTables && action != config.RuleActionCustom {
+			if action != "" && action != config.RuleActionDryRun && action != config.RuleActionSoftBlock && action != config.RuleActionNFTables && action != config.RuleActionIPTables && action != config.RuleActionCustom && !knownCustomAction(cfg.CustomActions, action) {
 				return Document{}, fmt.Errorf("unsupported action %q for rule %q", action, id)
 			}
 			if action == config.RuleActionCustom && ruleUpdate.Command == nil {
@@ -284,6 +316,18 @@ func (s *Service) Save(update Update) (Document, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return Document{}, err
+	}
+	if update.Actions != nil {
+		if err := validateActionNames(*update.Actions); err != nil {
+			return Document{}, err
+		}
+		for _, current := range cfg.Engine.Rules {
+			if strings.HasPrefix(current.Action, "custom:") && !containsAction(*update.Actions, strings.TrimPrefix(current.Action, "custom:")) {
+				return Document{}, fmt.Errorf("custom action %q is used by rule %q", strings.TrimPrefix(current.Action, "custom:"), current.ID)
+			}
+		}
+		rawActions, _ := json.Marshal(*update.Actions)
+		raw["custom_actions"] = rawActions
 	}
 	if prep := update.PrepareCaptcha; prep != nil {
 		if !hostpattern.ValidHost(prep.Host) || !strings.Contains(prep.Host, ".") {
@@ -539,7 +583,7 @@ func (s *Service) Save(update Update) (Document, error) {
 		if added.GroupBy != "ip" && added.GroupBy != "path" {
 			return Document{}, fmt.Errorf("unsupported group_by %q", added.GroupBy)
 		}
-		if added.Action != "" && added.Action != config.RuleActionDryRun && added.Action != config.RuleActionSoftBlock && added.Action != config.RuleActionNFTables && added.Action != config.RuleActionIPTables && added.Action != config.RuleActionCustom {
+		if added.Action != "" && added.Action != config.RuleActionDryRun && added.Action != config.RuleActionSoftBlock && added.Action != config.RuleActionNFTables && added.Action != config.RuleActionIPTables && added.Action != config.RuleActionCustom && !knownCustomAction(cfg.CustomActions, added.Action) {
 			return Document{}, fmt.Errorf("unsupported action %q", added.Action)
 		}
 		if added.Action == config.RuleActionCustom && added.Command == "" {

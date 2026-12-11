@@ -77,6 +77,13 @@ type Config struct {
 	BlockTCPPorts []uint16
 	Engine        EngineConfig
 	SoftBlock     SoftBlockConfig
+	CustomActions []CustomActionConfig
+}
+
+type CustomActionConfig struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Command string `json:"command"`
 }
 
 type SoftBlockConfig struct {
@@ -216,6 +223,7 @@ type rawConfig struct {
 	BlockTCPPorts []int                      `json:"block_tcp_ports"`
 	Engine        json.RawMessage            `json:"engine"`
 	SoftBlock     rawSoftBlockConfig         `json:"soft_block"`
+	CustomActions []CustomActionConfig       `json:"custom_actions"`
 }
 
 type rawSoftBlockConfig struct {
@@ -319,7 +327,10 @@ func decode(input io.Reader, path, logFile string) (Config, error) {
 			return Config{}, fmt.Errorf("config %q: block_duration: %w", path, err)
 		}
 	}
-	if err := validateRuleActions(blockMode, blockDuration, engineConfig); err != nil {
+	if err := validateCustomActions(raw.CustomActions, engineConfig); err != nil {
+		return Config{}, fmt.Errorf("config %q: %w", path, err)
+	}
+	if err := validateRuleActions(blockMode, blockDuration, engineConfig, raw.CustomActions); err != nil {
 		return Config{}, fmt.Errorf("config %q: %w", path, err)
 	}
 	softBlock, err := parseSoftBlock(raw.SoftBlock, blockMode, logSources, engineConfig)
@@ -359,7 +370,7 @@ func decode(input io.Reader, path, logFile string) (Config, error) {
 	return Config{
 		LogFile: primaryLog, LogSources: logSources, DatabasePath: filepath.Clean(raw.DatabasePath),
 		StartPosition: raw.StartPosition, BlockMode: blockMode, BlockDuration: blockDuration,
-		BlockTCPPorts: blockTCPPorts, Engine: engineConfig, SoftBlock: softBlock,
+		BlockTCPPorts: blockTCPPorts, Engine: engineConfig, SoftBlock: softBlock, CustomActions: raw.CustomActions,
 	}, nil
 }
 
@@ -732,13 +743,51 @@ func canonicalHTTPMethods(values []string) ([]string, error) {
 	return result, nil
 }
 
-func validateRuleActions(mode string, defaultDuration time.Duration, engine EngineConfig) error {
+func validateCustomActions(actions []CustomActionConfig, engine EngineConfig) error {
+	ids, names := map[string]bool{}, map[string]bool{}
+	for i, a := range actions {
+		id, name, command := strings.TrimSpace(a.ID), strings.TrimSpace(a.Name), strings.TrimSpace(a.Command)
+		if !regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`).MatchString(id) || id == RuleActionDryRun || id == RuleActionNFTables || id == RuleActionIPTables || id == RuleActionSoftBlock || id == RuleActionCustom {
+			return fmt.Errorf("custom_actions[%d]: invalid id", i)
+		}
+		if name == "" || len(name) > 128 || strings.ContainsAny(name, "\r\n\x00") {
+			return fmt.Errorf("custom_actions[%d]: invalid name", i)
+		}
+		if command == "" || len(command) > 4096 || strings.ContainsAny(command, "\r\n\x00") {
+			return fmt.Errorf("custom_actions[%d]: invalid command", i)
+		}
+		parts := strings.Fields(command)
+		if len(parts) == 0 || !strings.HasPrefix(parts[0], "/") {
+			return fmt.Errorf("custom_actions[%d]: command must start with an absolute binary path", i)
+		}
+		unknownPlaceholders := strings.ReplaceAll(strings.ReplaceAll(command, "{ip}", ""), "{duration}", "")
+		if strings.ContainsAny(unknownPlaceholders, "{}") {
+			return fmt.Errorf("custom_actions[%d]: only {ip} and {duration} placeholders are allowed", i)
+		}
+		if ids[id] || names[strings.ToLower(name)] {
+			return fmt.Errorf("custom action ids and names must be unique")
+		}
+		ids[id], names[strings.ToLower(name)] = true, true
+	}
+	for _, r := range engine.Rules {
+		if strings.HasPrefix(r.Action, "custom:") && !ids[strings.TrimPrefix(r.Action, "custom:")] {
+			return fmt.Errorf("rule %q references unknown custom action", r.ID)
+		}
+	}
+	return nil
+}
+
+func validateRuleActions(mode string, defaultDuration time.Duration, engine EngineConfig, customActions []CustomActionConfig) error {
+	customIDs := map[string]bool{}
+	for _, a := range customActions {
+		customIDs[a.ID] = true
+	}
 	for index, rule := range engine.Rules {
 		action := rule.Action
 		if mode == BlockModeHybrid && action == "" {
 			return fmt.Errorf("engine.rules[%d]: action is required in hybrid mode", index)
 		}
-		if action != "" && action != RuleActionDryRun && action != RuleActionSoftBlock && action != RuleActionNFTables && action != RuleActionIPTables && action != RuleActionCustom {
+		if action != "" && action != RuleActionDryRun && action != RuleActionSoftBlock && action != RuleActionNFTables && action != RuleActionIPTables && action != RuleActionCustom && !(strings.HasPrefix(action, "custom:") && customIDs[strings.TrimPrefix(action, "custom:")]) {
 			return fmt.Errorf("engine.rules[%d]: unsupported action %q", index, action)
 		}
 		if action == RuleActionCustom {
