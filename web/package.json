@@ -8,15 +8,7 @@
     "dev": "npm run build && node tests/serve.mjs",
     "test:e2e": "npm run build && NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost playwright test"
   },
-  "dependencies": {
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
-  },
   "devDependencies": {
-    "@playwright/test": "^1.64.1",
-    "@types/react": "^19.3.0",
-    "@types/react-dom": "^19.3.0",
-    "typescript": "^7.0.2",
-    "vite": "^8.3.4"
+    "@playwright/test": "^1.64.1"
   }
 }
