@@ -67,6 +67,16 @@ jobs:
           cd dist
           sha256sum logban-linux-amd64.tar.gz > logban-linux-amd64.tar.gz.sha256
 
+      - name: Prepare release scripts
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]
+          sed "s/@LOGBAN_RELEASE_TAG@/${RELEASE_TAG}/g" scripts/bootstrap.sh > dist/bootstrap.sh
+          chmod 0755 dist/bootstrap.sh
+          install -m 0755 scripts/setup-web-https.sh dist/setup-web-https.sh
+
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -74,6 +84,8 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" \
             dist/logban-linux-amd64.tar.gz \
             dist/logban-linux-amd64.tar.gz.sha256 \
+            dist/bootstrap.sh \
+            dist/setup-web-https.sh \
             --verify-tag \
             --generate-notes \
             --title "${GITHUB_REF_NAME}"
