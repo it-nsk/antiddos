@@ -1,13 +1,31 @@
 # Обслуживание и диагностика
 
-Команды с `release_tag` ниже предназначены для выпуска с архивом
-`logban-linux-amd64.tar.gz`. Тег `v0.8.24` — первый релиз LogBan.
-Скачивание установщика из тега само по себе не выбирает версию бинарника:
-для этого нужен `--version` с тем же тегом.
+## Параметры установки
+
+- `--version TAG` устанавливает указанную версию. Например, добавьте
+  `--version v0.8.28` в конец команды. По умолчанию устанавливается
+  последний опубликованный релиз.
+- `--web` добавляет веб-панель для просмотра трафика и настройки правил.
+  Без этого флага новая установка включает службу и CLI.
+- `--skip-captcha-nginx-setup` пропускает автоматическое подключение CAPTCHA
+  к Nginx. Это поведение по умолчанию. Обнаружение журналов продолжает работать.
+- `--setup-captcha-nginx` пытается подключить CAPTCHA к подходящему сайту
+  Nginx. Если требуется ручная настройка, установщик сообщит об этом.
+  Доступ к самой [веб-панели по HTTPS](#веб-панель-по-https) настраивается отдельно.
+
+Чтобы установить веб-панель и попробовать подключить CAPTCHA к Nginx:
+
+```sh
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/it-nsk/logban/dev/scripts/bootstrap.sh)" logban-install --web --setup-captcha-nginx
+```
+
+Для регистрации можно принять предложенный домен нажатием Enter или ввести
+другой. После подтверждения API получит email, IP подключения и домен, если
+он указан. При недоступности API установка завершится без регистрации.
 
 ## Переход со старой установки AntiDDoS
 
-Установщик LogBan автоматически переносит старые конфигурацию,
+Первый релиз с именем LogBan — `v0.8.24`. Установщик автоматически переносит старые конфигурацию,
 SQLite-базы, учётные записи панели, метрики checker, ключи CAPTCHA и systemd drop-in-файлы в
 пути LogBan. Перед запуском сохраните конфигурацию:
 
@@ -15,14 +33,10 @@ SQLite-базы, учётные записи панели, метрики checke
 sudo cp -a /etc/antiddos /etc/antiddos.before-logban
 ```
 
-Затем скачайте установщик из тега выпуска LogBan и запустите обычное обновление
-с теми же опциями панели, что использовались при установке:
+Затем запустите обновление. Пример включает веб-панель:
 
 ```sh
-release_tag=v0.8.27
-curl -fsSL "https://raw.githubusercontent.com/it-nsk/logban/${release_tag}/scripts/install.sh" \
-  -o /tmp/logban-install.sh
-sudo bash /tmp/logban-install.sh --version "$release_tag" --web --skip-nginx-setup
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/it-nsk/logban/dev/scripts/bootstrap.sh)" logban-install --web --skip-captcha-nginx-setup
 ```
 
 Мигратор останавливает старые службы перед копированием SQLite-баз, сохраняет
@@ -78,18 +92,14 @@ sudo -u logban /usr/local/bin/logban monitor --once --limit 50
 
 ## Обновление LogBan
 
-Сохраните конфигурацию и запускайте установщик с тегом релиза. Повторный запуск
-не должен заменять существующий `/etc/logban/config.json`:
+Сохраните конфигурацию и запустите установщик. При обновлении существующий
+`/etc/logban/config.json` сохраняется:
 
 ```sh
-release_tag=v0.8.27
 sudo cp -a /etc/logban/config.json /etc/logban/config.json.before-update
-curl -fsSL "https://raw.githubusercontent.com/it-nsk/logban/${release_tag}/scripts/install.sh" \
-  -o /tmp/logban-install.sh
-sudo bash /tmp/logban-install.sh --version "$release_tag" --web --skip-nginx-setup
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/it-nsk/logban/dev/scripts/bootstrap.sh)" logban-install --web --skip-captcha-nginx-setup
 ```
 
-`--skip-nginx-setup` оставляет активный Nginx без автоматических изменений.
 Обычный установщик сам перезапускает `logban` и проверяет его монитором;
 отдельный restart после этой команды не нужен. Если установка запускалась с
 `--no-start`, примените конфигурацию позже командой:

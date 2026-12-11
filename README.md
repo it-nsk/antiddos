@@ -13,33 +13,24 @@ LogBan анализирует журналы Nginx и других источн�
 
 ## Быстрый старт
 
-Подключитесь по SSH к Linux-серверу с правами `sudo`. Установка ниже включает
-веб-панель LogBan.
-
 ### 1. Установите LogBan
 
-Выполните на сервере. Скрипт берётся из ветки `dev`, а `--version` выбирает
-версию LogBan из опубликованных релизов.
+Выполните на сервере:
 
 ```shell
-release_tag=v0.8.27
-curl -fsSL https://raw.githubusercontent.com/it-nsk/logban/dev/scripts/install.sh \
-  -o /tmp/logban-install.sh &&
-sudo bash /tmp/logban-install.sh --version "$release_tag" --web --skip-nginx-setup
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/it-nsk/logban/dev/scripts/bootstrap.sh)" logban-install --web
 ```
 
-При первой установке задайте пароль для пользователя `admin`. Правила
-запускаются в режиме наблюдения `dry_run`. При обновлении установщик сохраняет
-существующие настройки и учётные записи панели.
+Та же установка через `wget`:
 
-В конце установщик предложит зарегистрировать установку. Нажмите Enter в поле
-`Email`, чтобы пропустить этот шаг. Если введёте email, в поле `Domain`
-можно принять предложенный домен нажатием Enter или ввести свой. Если подсказки
-нет, пустое поле пропускает домен. Домен для регистрации берётся из настроенных
-журналов Nginx. При нескольких совпадениях выбирается имя с наименьшим числом
-частей, а при равенстве — первое по алфавиту. После подтверждения API получит
-email, IP подключения и домен, если он указан. Недоступность API не мешает
-установке. Результат регистрации появится в итоговой сводке.
+```shell
+sh -c "$(wget -qO- https://raw.githubusercontent.com/it-nsk/logban/dev/scripts/bootstrap.sh)" logban-install --web
+```
+
+Нужна конкретная версия? Добавьте `--version v0.8.28` в конец команды.
+
+При первой установке задайте пароль для `admin`.
+[Параметры установки](docs/maintenance.md#параметры-установки).
 
 ### 2. Откройте веб-панель
 
@@ -47,15 +38,19 @@ email, IP подключения и домен, если он указан. Не
 и для него выпущен TLS-сертификат, выполните на сервере:
 
 ```shell
-curl -fsSL https://raw.githubusercontent.com/it-nsk/logban/dev/scripts/setup-web-https.sh \
-  -o /tmp/logban-setup-web-https.sh &&
-sudo bash /tmp/logban-setup-web-https.sh
+sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/it-nsk/logban/dev/scripts/setup-web-https.sh)"
+```
+
+Или через `wget`:
+
+```shell
+sudo bash -c "$(wget -qO- https://raw.githubusercontent.com/it-nsk/logban/dev/scripts/setup-web-https.sh)"
 ```
 
 Скрипт предложит домен и порт `17002`. Нажмите Enter, чтобы принять
-подсказку, или введите свои значения. Выбранный порт должен быть доступен
-с вашего компьютера. Скрипт проверит HTTPS на сервере и напечатает адрес
-панели, например `https://logban.example.org:17002/`.
+подсказку, или введите свои значения. Порт должен быть доступен из сети,
+откуда вы открываете панель. Скрипт выведет её адрес,
+например `https://logban.example.org:17002/`.
 [Подробности настройки HTTPS](docs/maintenance.md#веб-панель-по-https).
 
 **Через SSH-туннель.** Если HTTPS для панели ещё не настроен, выполните
